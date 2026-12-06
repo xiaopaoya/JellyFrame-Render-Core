@@ -49,6 +49,11 @@ struct ContextualLayoutFrame {
   contextual_text::Status admit(const RenderObject&, std::size_t max_boxes, std::size_t max_depth);
   std::int64_t prepare(LayoutBox&, std::int64_t x, std::int64_t y, std::int64_t width);
   std::int64_t prepare_shared(LayoutBox&, std::int64_t x, std::int64_t y, std::int64_t width);
+  std::int64_t prepare_anonymous_text_item(LayoutBox&, const Node& dom_owner,
+      std::int64_t x, std::int64_t y, std::int64_t width);
+  bool measure_flex_intrinsic_width(const LayoutBox&, const Node& flex_owner,
+      std::int64_t& min_content,
+      std::int64_t& max_content);
   std::int64_t prepare_paragraph(LayoutBox&, std::string_view source, std::int64_t x,
       std::int64_t y, std::int64_t width, bool shared);
   bool finalize(LayoutBoxPtr);
