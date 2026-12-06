@@ -17,6 +17,27 @@ target_compile_definitions(jellyframe_fractional_sampling_tests
     PRIVATE JELLYFRAME_FRACTIONAL_SAMPLING_STANDALONE=1)
 add_test(NAME jellyframe_fractional_sampling_tests COMMAND jellyframe_fractional_sampling_tests)
 
+add_executable(jellyframe_fractional_background_repeat_tests
+    "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/fractional_background_repeat_tests.cpp")
+target_compile_definitions(jellyframe_fractional_background_repeat_tests
+    PRIVATE JELLYFRAME_FRACTIONAL_BACKGROUND_REPEAT_STANDALONE=1)
+add_test(NAME jellyframe_fractional_background_repeat_tests
+    COMMAND jellyframe_fractional_background_repeat_tests)
+
+add_executable(jellyframe_fractional_background_image_tests
+    "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/fractional_background_image_tests.cpp")
+target_link_libraries(jellyframe_fractional_background_image_tests PRIVATE jellyframe_render_core)
+target_include_directories(jellyframe_fractional_background_image_tests PRIVATE
+    "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/src")
+add_test(NAME jellyframe_fractional_background_image_tests
+    COMMAND jellyframe_fractional_background_image_tests)
+
+add_executable(jellyframe_fractional_background_layer_tests
+    "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/fractional_background_layer_tests.cpp")
+target_link_libraries(jellyframe_fractional_background_layer_tests PRIVATE jellyframe_render_core)
+add_test(NAME jellyframe_fractional_background_layer_tests
+    COMMAND jellyframe_fractional_background_layer_tests)
+
 add_executable(jellyframe_shaping_normalization_tests "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/shaping_normalization_tests.cpp")
 target_link_libraries(jellyframe_shaping_normalization_tests PRIVATE jellyframe_render_core)
 add_test(NAME jellyframe_shaping_normalization_tests COMMAND jellyframe_shaping_normalization_tests "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/fixtures")

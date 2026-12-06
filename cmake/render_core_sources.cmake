@@ -44,6 +44,7 @@ set(JELLYFRAME_RENDER_CORE_CORE_PAINT_SOURCES
     src/background_repeat_geometry.cpp
     src/background_gradient_geometry.cpp
     src/fractional_sampling.cpp
+    src/fractional_background_image_geometry.cpp
     src/fractional_image_sampling.cpp
     src/animation_timeline.cpp
     src/bitmap_font.cpp
