@@ -29,6 +29,26 @@ bool resolve_background(const Node&, ImageResolveKind kind, std::uint16_t id,
         static_cast<ResolverState*>(context)->resolve(id, result);
 }
 
+struct RasterCapture {
+    int calls = 0;
+};
+
+bool paint_fractional_background(FrameBuffer& target,
+    const ImagePaintFractionalRequest& request, void* context);
+
+bool paint_integer_background(FrameBuffer& target, const ImagePaintRequest& request, void*) {
+    const Rect destination = request.destination;
+    for (int y = destination.y; y < destination.y + destination.height; ++y) {
+        for (int x = destination.x; x < destination.x + destination.width; ++x) {
+            if (!target.contains(x, y)) continue;
+            target.pixel(x, y) = {
+                static_cast<std::uint8_t>((x - destination.x) * 24),
+                static_cast<std::uint8_t>((y - destination.y) * 24), 0, 255};
+        }
+    }
+    return true;
+}
+
 void fractional_repeat_emits_owned_sampling_tiles() {
     Node node{NodeType::Element};
     node.tag_name = "section";
@@ -90,6 +110,7 @@ void fractional_space_keeps_integral_tiles_on_integer_path() {
     box.node = &node;
     box.rect = {0, 0, 25, 8};
     box.style.background_color = {255, 255, 0, 255};
+    box.style.image_rendering = ImageRendering::Pixelated;
     box.style.background_layer_count = 1;
     auto& layer = box.style.background_layers[0];
     layer.kind = BackgroundLayerKind::Url;
@@ -122,11 +143,32 @@ void fractional_space_keeps_integral_tiles_on_integer_path() {
     check(last.type() == DisplayCommandType::Image && last.rect.x == 17 &&
           last.rect.width == 8 && last.text.empty(),
           "integral last space tile keeps its own integer destination");
-}
 
-struct RasterCapture {
-    int calls = 0;
-};
+    RasterCapture capture;
+    ImagePainter painter;
+    painter.paint = paint_integer_background;
+    painter.context = &capture;
+    painter.paint_fractional_clipped = paint_fractional_background;
+    const auto pixels = SoftwareCompositor(painter).render(
+        *tree, 25, 8, {0, 0, 0, 255});
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 25; ++x) {
+            const bool first_tile = x < 8;
+            const bool middle_tile = x >= 8 && x < 16;
+            const bool last_tile = x >= 17;
+            const bool image_pixel = first_tile || middle_tile || last_tile;
+            const int source_x = first_tile ? x : middle_tile ? x - 8 : x - 17;
+            const Color expected = image_pixel
+                ? Color{static_cast<std::uint8_t>(source_x * 24),
+                        static_cast<std::uint8_t>(y * 24), 0, 255}
+                : Color{255, 255, 0, 255};
+            const Color actual = pixels.pixel(x, y);
+            check(actual.r == expected.r && actual.g == expected.g &&
+                  actual.b == expected.b && actual.a == expected.a,
+                  "integer/fractional/integer space tiles replay the expected clipped pixels");
+        }
+    }
+}
 
 bool paint_fractional_background(FrameBuffer& target,
     const ImagePaintFractionalRequest& request, void* context) {
