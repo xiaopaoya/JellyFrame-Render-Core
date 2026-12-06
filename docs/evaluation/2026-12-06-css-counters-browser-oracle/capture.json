@@ -1,0 +1,52 @@
+{
+  "capturedAtUtc": "2026-12-06T09:03:08.247743+00:00",
+  "edgeExecutable": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "edgeVersion": "Microsoft Edge 158.0.4370.45",
+  "launchCommand": [
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-debugging-port=0",
+    "--user-data-dir=E:\\Temp\\counter-oracle-edge-_zyokq54",
+    "about:blank"
+  ],
+  "captureCommand": [
+    "node",
+    "E:\\Workspaces\\Counter-CSS-oracle-20261206\\docs\\evaluation\\2026-12-06-css-counters-browser-oracle\\capture.cjs",
+    "55878",
+    "http://127.0.0.1:55875/fixture.html"
+  ],
+  "url": "http://127.0.0.1:55875/fixture.html",
+  "httpServerBinding": "127.0.0.1:55875",
+  "httpStatus": 200,
+  "fixtureSha256": "9bd1a81ae3e9d73f67d5028ac7d2d94a4dd1314829343567c8818c204954a570",
+  "capture": {
+    "resetSetIncrementOrdering": {
+      "order-first": "5.",
+      "order-second": "20.",
+      "order-third": "21."
+    },
+    "nestedScopesAndSiblingPropagation": {
+      "outside-first": "2.",
+      "nested-first": "8.",
+      "nested-second": "9.",
+      "outside-second": "3."
+    },
+    "classMutation": {
+      "classBefore": "live",
+      "classAfter": "live jump",
+      "before": {
+        "mutation-first": "1.",
+        "mutation-second": "2.",
+        "mutation-third": "3."
+      },
+      "after": {
+        "mutation-first": "5.",
+        "mutation-second": "6.",
+        "mutation-third": "7."
+      }
+    }
+  }
+}
