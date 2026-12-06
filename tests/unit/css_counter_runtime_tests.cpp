@@ -281,28 +281,118 @@ void render_tree_counter_integration() {
           "DOM mutation rebuilds the counter sequence and downstream sibling values");
 }
 
+void browser_oracle_counter_parity_cases() {
+    auto document = HtmlParser{}.parse(R"HTML(
+        <section id="order-root">
+          <p id="order-first" class="chapter">first</p>
+          <p id="order-second" class="chapter">second</p>
+          <p id="order-third" class="chapter">third</p>
+        </section>
+        <section id="nested-root">
+          <p id="outside-first" class="section">outside first</p>
+          <div id="nested-scope">
+            <p id="nested-first" class="section">nested first</p>
+            <p id="nested-second" class="section">nested second</p>
+          </div>
+          <p id="outside-second" class="section">outside second</p>
+        </section>
+        <section id="mutation-root">
+          <p id="mutation-first" class="live">mutable first</p>
+          <p id="mutation-second" class="live">mutable second</p>
+          <p id="mutation-third" class="live">mutable third</p>
+        </section>)HTML");
+    StyleResolver resolver(CssParser{}.parse(R"CSS(
+        #order-root { counter-reset: chapter 3; }
+        #order-first { counter-increment: chapter 2; }
+        #order-second { counter-set: chapter 20; counter-increment: chapter 3; }
+        #order-third { counter-increment: chapter; }
+        .chapter::before { content: counter(chapter) "."; }
+        #nested-root { counter-reset: section 1; }
+        #outside-first, #nested-first, #nested-second, #outside-second { counter-increment: section; }
+        #nested-scope { counter-reset: section 7; }
+        .section::before { content: counter(section) "."; }
+        #mutation-root { counter-reset: live 0; }
+        #mutation-first { counter-increment: live; }
+        #mutation-first.jump { counter-increment: live 5; }
+        #mutation-second, #mutation-third { counter-increment: live; }
+        .live::before { content: counter(live) "."; })CSS"));
+
+    RenderObjectPtr initial_tree = RenderTreeBuilder(resolver).build(*document);
+    check(initial_tree != nullptr, "frozen browser counter fixture builds the initial render tree");
+    const auto generated_text = [](RenderObject& tree, std::string_view id) {
+        const auto* object = find_render_object(tree, id);
+        return object == nullptr ? std::string{} : object->style.before_content_text;
+    };
+    check(generated_text(*initial_tree, "order-first") == "5." &&
+          generated_text(*initial_tree, "order-second") == "20." &&
+          generated_text(*initial_tree, "order-third") == "21.",
+          "counter ordering matches the frozen Edge reset/set/increment capture");
+    check(generated_text(*initial_tree, "outside-first") == "2." &&
+          generated_text(*initial_tree, "nested-first") == "8." &&
+          generated_text(*initial_tree, "nested-second") == "9." &&
+          generated_text(*initial_tree, "outside-second") == "3.",
+          "nested reset scope and following sibling match the frozen Edge capture");
+    check(generated_text(*initial_tree, "mutation-first") == "1." &&
+          generated_text(*initial_tree, "mutation-second") == "2." &&
+          generated_text(*initial_tree, "mutation-third") == "3.",
+          "counter values before class mutation match the frozen Edge capture");
+
+    Node* mutable_first = find_dom_node(*document, "mutation-first");
+    check(mutable_first != nullptr, "browser parity mutation fixture finds its first element");
+    mutable_first->set_attribute("class", "live jump");
+    RenderObjectPtr mutated_tree = RenderTreeBuilder(resolver).build(*document);
+    check(mutated_tree != nullptr &&
+          generated_text(*mutated_tree, "mutation-first") == "5." &&
+          generated_text(*mutated_tree, "mutation-second") == "6." &&
+          generated_text(*mutated_tree, "mutation-third") == "7.",
+          "counter values after class mutation match the frozen Edge capture");
+}
+
 void counter_values_respect_style_reuse_boundary() {
     auto document = HtmlParser{}.parse(
         "<div id='root'><p id='first'>one</p><p id='second'>two</p></div>");
     StyleResolver resolver(CssParser{}.parse(
         "#root { counter-reset: section 3; }"
+        "#root.alt { counter-reset: section 40; }"
         "#first { counter-increment: section 2; }"
         "#first.bump { counter-increment: section 11; }"
+        "#root::before { content: counter(section); }"
         "p::before { content: counter(section); }"));
     RenderTreeOptions options;
     RenderTreeStyleReuse reuse;
     check(!reuse.prepare_tracked(*document, resolver, options),
           "scoped style reuse refuses a counter-dependent stylesheet");
-    auto first_tree = RenderTreeBuilder(resolver, options).build(*document);
-    check(find_render_object(*first_tree, "first")->style.before_content_text == "5" &&
-          find_render_object(*first_tree, "second")->style.before_content_text == "5",
-          "counter baseline resolves initial values");
+    RenderObjectPtr first_tree = RenderTreeBuilder(resolver, options).build(*document);
+    check(first_tree != nullptr, "initial full counter build succeeds");
+    const RenderObject* original_root = find_render_object(*first_tree, "root");
+    const RenderObject* original_first = find_render_object(*first_tree, "first");
+    const RenderObject* original_second = find_render_object(*first_tree, "second");
+    check(original_root != nullptr && original_root->style.before_content_text == "3" &&
+          original_first != nullptr && original_first->style.before_content_text == "5" &&
+          original_second != nullptr && original_second->style.before_content_text == "5",
+          "counter baseline resolves the reset, increment, and generated values");
 
+    find_dom_node(*document, "root")->set_attribute("class", "alt");
     find_dom_node(*document, "first")->set_attribute("class", "bump");
-    auto next_tree = RenderTreeBuilder(resolver, options).build(*document);
-    check(next_tree && find_render_object(*next_tree, "first")->style.before_content_text == "14" &&
-          find_render_object(*next_tree, "second")->style.before_content_text == "14",
-          "after style reuse is refused, mutated counters and downstream sibling state are rebuilt");
+    check(original_root->style.before_content_text == "3" &&
+          original_first->style.before_content_text == "5" &&
+          original_second->style.before_content_text == "5" &&
+          original_root->node == find_dom_node(*document, "root") &&
+          original_first->node == find_dom_node(*document, "first"),
+          "the retained owned render tree keeps its resolved values while its borrowed DOM nodes mutate");
+
+    RenderTreeStyleReuse next_reuse;
+    check(!next_reuse.prepare_tracked(*document, resolver, options),
+          "counter-dependent styles remain outside reuse after class mutation");
+    RenderObjectPtr next_tree = RenderTreeBuilder(resolver, options).build(*document);
+    check(next_tree != nullptr, "fresh full counter build succeeds after class mutation");
+    const RenderObject* next_root = find_render_object(*next_tree, "root");
+    const RenderObject* next_first = find_render_object(*next_tree, "first");
+    const RenderObject* next_second = find_render_object(*next_tree, "second");
+    check(next_root != nullptr && next_root->style.before_content_text == "40" &&
+          next_first != nullptr && next_first->style.before_content_text == "51" &&
+          next_second != nullptr && next_second->style.before_content_text == "51",
+          "a fresh full build observes the updated reset, increment, and generated sibling values");
 }
 
 void supports_query_cases() {
@@ -491,6 +581,7 @@ int main() {
     counter_tree_cases();
     refusal_is_transactional();
     render_tree_counter_integration();
+    browser_oracle_counter_parity_cases();
     counter_values_respect_style_reuse_boundary();
     supports_query_cases();
     unsupported_layout_topology_is_refused();

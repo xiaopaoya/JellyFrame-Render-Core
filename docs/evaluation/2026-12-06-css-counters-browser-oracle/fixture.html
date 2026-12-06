@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CSS named counter browser oracle</title>
+  <style>
+    #order-root {
+      counter-reset: chapter 3;
+    }
+
+    #order-first {
+      counter-increment: chapter 2;
+    }
+
+    #order-second {
+      counter-set: chapter 20;
+      counter-increment: chapter 3;
+    }
+
+    #order-third {
+      counter-increment: chapter;
+    }
+
+    .chapter::before {
+      content: counter(chapter) ".";
+    }
+
+    #nested-root {
+      counter-reset: section 1;
+    }
+
+    #outside-first,
+    #nested-first,
+    #nested-second,
+    #outside-second {
+      counter-increment: section;
+    }
+
+    #nested-scope {
+      counter-reset: section 7;
+    }
+
+    .section::before {
+      content: counter(section) ".";
+    }
+
+    #mutation-root {
+      counter-reset: live 0;
+    }
+
+    #mutation-first {
+      counter-increment: live;
+    }
+
+    #mutation-first.jump {
+      counter-increment: live 5;
+    }
+
+    #mutation-second,
+    #mutation-third {
+      counter-increment: live;
+    }
+
+    .live::before {
+      content: counter(live) ".";
+    }
+  </style>
+</head>
+<body>
+  <section id="order-root">
+    <p id="order-first" class="chapter">first</p>
+    <p id="order-second" class="chapter">second</p>
+    <p id="order-third" class="chapter">third</p>
+  </section>
+
+  <section id="nested-root">
+    <p id="outside-first" class="section">outside first</p>
+    <div id="nested-scope">
+      <p id="nested-first" class="section">nested first</p>
+      <p id="nested-second" class="section">nested second</p>
+    </div>
+    <p id="outside-second" class="section">outside second</p>
+  </section>
+
+  <section id="mutation-root">
+    <p id="mutation-first" class="live">mutable first</p>
+    <p id="mutation-second" class="live">mutable second</p>
+    <p id="mutation-third" class="live">mutable third</p>
+  </section>
+
+  <script>
+    (() => {
+      const generatedContent = (id) => {
+        const element = document.getElementById(id);
+        return {
+          computedContent: getComputedStyle(element, "::before").content,
+          className: element.className
+        };
+      };
+      const readGroup = (ids) => Object.fromEntries(
+        ids.map((id) => [id, generatedContent(id)])
+      );
+      window.captureCounterState = () => ({
+        order: readGroup(["order-first", "order-second", "order-third"]),
+        nested: readGroup([
+          "outside-first", "nested-first", "nested-second", "outside-second"
+        ]),
+        mutation: readGroup([
+          "mutation-first", "mutation-second", "mutation-third"
+        ])
+      });
+      window.applyCounterMutation = () => {
+        document.getElementById("mutation-first").classList.add("jump");
+        return window.captureCounterState();
+      };
+    })();
+  </script>
+</body>
+</html>
