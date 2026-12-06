@@ -50,3 +50,31 @@ For each code slice, start from current master, capture exact changed paths, add
 
 The historical experiment branch's passing logs establish only their recorded source revisions and profiles. They do not qualify current Core 0.14.0 / Runtime ABI11 source trees. Broad worktree commits, generated artifacts, and historical browser/device evidence must be mapped to a bounded source slice before they can be counted as migration progress.
 
+## Integration follow-up (2026-12-06)
+
+Since the initial audit, Core PR #129 merged this inventory as
+`ad271ad385042e5af0b1bc13ed83dafa087946bc`, and PR #130 merged the
+transparent-border repeated-gradient pixel/geometry regression as
+`1684c1e2b959ee80cc05c3c071eeb191b9aa0981`. Both PRs passed 7/7 checks and
+their post-merge Core CI runs passed. The repeated-gradient test is test-only.
+It verifies the nine default-size tiles anchored at the padding-box origin,
+and checks non-white horizontal and vertical phase samples through transparent
+borders.
+
+The next code migration remains the bounded Core-owned text path, starting
+from the current shared-inline/contextual owner model. The experiment's
+CoreText layer-tree implementation is not a patch that can be copied directly
+to v0.14.0. Its layer-limit failure rules rely on an older prepared-text
+snapshot and ordinary builder path. A read-only review also found that its
+CoreText child-layer limit is fail-closed while the root scroll-content
+boundary can still warn and return a degraded tree. If this architecture is
+revisited, first establish a current-mainline contract and a root-boundary
+regression. Do not migrate the old implementation to resolve that old-path
+inconsistency.
+
+The dirty HTML-ratio matcher is also not ready to port as a provenance check.
+It infers an HTML source from a numeric ratio match plus `aspect_ratio_auto`.
+An authored CSS `aspect-ratio: auto` with the same numeric ratio is
+indistinguishable. Add or design an explicit provenance representation before
+claiming source-specific admission.
+
