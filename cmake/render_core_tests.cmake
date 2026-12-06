@@ -10,6 +10,13 @@ add_test(NAME jellyframe_shaping_resource_tests COMMAND jellyframe_shaping_resou
 if(WIN32)
     get_property(_jellyframe_targets_before_tests DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 endif()
+add_executable(jellyframe_fractional_sampling_tests
+    "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/fractional_sampling_tests.cpp")
+target_link_libraries(jellyframe_fractional_sampling_tests PRIVATE jellyframe_render_core)
+target_compile_definitions(jellyframe_fractional_sampling_tests
+    PRIVATE JELLYFRAME_FRACTIONAL_SAMPLING_STANDALONE=1)
+add_test(NAME jellyframe_fractional_sampling_tests COMMAND jellyframe_fractional_sampling_tests)
+
 add_executable(jellyframe_shaping_normalization_tests "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/unit/shaping_normalization_tests.cpp")
 target_link_libraries(jellyframe_shaping_normalization_tests PRIVATE jellyframe_render_core)
 add_test(NAME jellyframe_shaping_normalization_tests COMMAND jellyframe_shaping_normalization_tests "${JELLYFRAME_RENDER_CORE_SOURCE_ROOT}/tests/fixtures")
