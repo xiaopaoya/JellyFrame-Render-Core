@@ -1,5 +1,6 @@
 #include "render_core/layer_tree.h"
 #include "render_core/fractional_sampling.h"
+#include "render_core/fractional_image_sampling.h"
 
 #include <algorithm>
 #include <iostream>
@@ -81,11 +82,67 @@ void fractional_repeat_emits_owned_sampling_tiles() {
           single_sampling.x.numerator == 24 && single_sampling.x.denominator == 25,
           "single no-repeat backgrounds also preserve fractional placement");
 }
+
+struct RasterCapture {
+    int calls = 0;
+};
+
+bool paint_fractional_background(FrameBuffer& target,
+    const ImagePaintFractionalRequest& request, void* context) {
+    auto& capture = *static_cast<RasterCapture*>(context);
+    ++capture.calls;
+    FractionalImageSamplingPlan plan;
+    if (!prepare_fractional_image_sampling(request, 8, 8, target, plan)) return false;
+    const auto source = [](int x, int y) {
+        return Color{static_cast<std::uint8_t>(x * 24),
+                     static_cast<std::uint8_t>(y * 24), 0, 255};
+    };
+    for (int y = plan.clip.y; y < plan.clip.y + plan.clip.height; ++y) {
+        for (int x = plan.clip.x; x < plan.clip.x + plan.clip.width; ++x) {
+            target.pixel(x, y) = sample_fractional_image(plan, x, y, source);
+        }
+    }
+    return true;
+}
+
+void emitted_background_tiles_replay_pixels() {
+    Node node{NodeType::Element};
+    node.tag_name = "section";
+    LayoutBox box;
+    box.node = &node;
+    box.rect = {0, 0, 20, 10};
+    box.style.background_color = {255, 255, 0, 255};
+    box.style.background_layer_count = 1;
+    auto& layer = box.style.background_layers[0];
+    layer.kind = BackgroundLayerKind::Url;
+    layer.image.resource_id = 1;
+    layer.image.repeat_x = BackgroundImageRepeat::Repeat;
+    layer.image.repeat_y = BackgroundImageRepeat::NoRepeat;
+    layer.image.position_x_percent = 33;
+
+    ResolverState resolver;
+    LayerTreeBuilderOptions builder_options;
+    builder_options.image_resolver = {resolve_background, &resolver};
+    LayerTreeBuilder builder(builder_options);
+    const auto tree = builder.build(box);
+    RasterCapture capture;
+    ImagePainter painter;
+    painter.context = &capture;
+    painter.paint_fractional_clipped = paint_fractional_background;
+    const auto pixels = SoftwareCompositor(painter).render(
+        *tree, 20, 10, {0, 0, 0, 255});
+    check(capture.calls == 3,
+          "rasterizer skips the repeat tile whose fractional coverage contains no pixel centers");
+    check(pixels.pixel(19, 5).r == 168 && pixels.pixel(19, 5).g == 120 &&
+          pixels.pixel(19, 5).b == 0,
+          "fractional repeat preserves the previous tile phase at the clipped edge");
+}
 } // namespace
 
 int main() {
     try {
         fractional_repeat_emits_owned_sampling_tiles();
+        emitted_background_tiles_replay_pixels();
         std::cout << "Fractional LayerTree background image integration passed\n";
         return 0;
     } catch (const std::exception& error) {

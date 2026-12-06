@@ -1521,7 +1521,7 @@ void paint_background_image(const LayoutBox& box, const BackgroundImageStyleValu
                     std::array<BackgroundPaintClip, detail::kMaximumFractionalBackgroundTiles> clips{};
                     for (std::size_t i = 0; i < fractional_plan.count; ++i) {
                         if (!detail::make_background_paint_clip(
-                                fractional_plan.tiles[i].sampling_rect,
+                                background_areas.painting_area,
                                 background_areas.painting_area, clips[i])) {
                             status = detail::BackgroundRepeatStatus::CoordinateOverflow;
                             break;
