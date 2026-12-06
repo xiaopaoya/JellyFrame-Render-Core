@@ -344,6 +344,9 @@ public:
     std::uint32_t trace_owner_token = 0;
     std::string text;
     DisplayCommandTransform transform;
+    // Integer anchor used by an optional fractional image/gradient sample
+    // packet in `text`. Empty preserves the command's legacy rect geometry.
+    Rect sampling_rect;
 
 private:
     union Paint {

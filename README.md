@@ -92,7 +92,7 @@ The ABI4 radius contract also carries horizontal and vertical
 corner values in paint commands and clips. Only `border_radius_y == -1` means
 inherit the horizontal value; a negative packed four-corner value is valid
 geometry. `FlattenedClip` appends Y after its existing parent index. The x64
-Release layout is now Style 920B and DisplayCommand 136B; hosts must rebuild
+Release layout is now Style 920B and DisplayCommand 152B; hosts must rebuild
 and qualify the exact package identity. Runtime canonical v9 can only encode
 equal axes without loss; unequal axes require its explicit v10 consumer.
 See the CSS scope for bounded grammar, integer projection and refusal limits.

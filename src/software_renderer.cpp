@@ -5,6 +5,7 @@
 #include "render_core/feature_config.h"
 #include "render_core/raster_primitives.h"
 #include "render_core/dirty_region.h"
+#include "fractional_sampling_geometry.h"
 
 #include <algorithm>
 #include <array>
@@ -1462,9 +1463,51 @@ void SoftwareRasterizer::rasterize(const DisplayCommand& command,
                           "Legacy text commands require Core-prepared text");
         return;
     }
+    const bool fractional_kind = command.type() == DisplayCommandType::Image ||
+        command.type() == DisplayCommandType::LinearGradient ||
+        command.type() == DisplayCommandType::ConicGradient ||
+        command.type() == DisplayCommandType::RadialGradient;
+    const bool has_fractional_sampling = fractional_kind && !command.text.empty();
+    FractionalSampling fractional_sampling;
+    Rect sampling_anchor;
+    Rect fractional_sample_bounds;
+    const auto translate_checked = [](Rect source, std::int64_t dx, std::int64_t dy,
+                                     Rect& output) noexcept {
+        const auto x = static_cast<std::int64_t>(source.x) + dx;
+        const auto y = static_cast<std::int64_t>(source.y) + dy;
+        const auto right = x + source.width;
+        const auto bottom = y + source.height;
+        const auto minimum = static_cast<std::int64_t>(std::numeric_limits<int>::min());
+        const auto maximum = static_cast<std::int64_t>(std::numeric_limits<int>::max());
+        if (source.width < 0 || source.height < 0 || x < minimum || x > maximum ||
+            y < minimum || y > maximum || right < minimum || right > maximum ||
+            bottom < minimum || bottom > maximum) return false;
+        output = {static_cast<int>(x), static_cast<int>(y), source.width, source.height};
+        return true;
+    };
     Rect rect = command.rect;
-    rect.x = safe_add(rect.x, offset_x);
-    rect.y = safe_add(rect.y, offset_y);
+    if (has_fractional_sampling) {
+        if (!decode_fractional_sampling(command.text, fractional_sampling) ||
+            command.sampling_rect.width <= 0 || command.sampling_rect.height <= 0 ||
+            !translate_checked(command.rect, offset_x, offset_y, rect) ||
+            !translate_checked(command.sampling_rect, offset_x, offset_y, sampling_anchor) ||
+            !detail::fractional_sampling_pixel_bounds(sampling_anchor, fractional_sampling,
+                                                       fractional_sample_bounds)) {
+            report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                              "paint-fractional-sampling-invalid",
+                              "Fractional image command contains invalid packet or geometry");
+            return;
+        }
+        if (command.type() != DisplayCommandType::Image) {
+            report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                              "paint-fractional-gradient-unavailable",
+                              "Fractional gradient sampling is not enabled by this rasterizer path");
+            return;
+        }
+    } else {
+        rect.x = safe_add(rect.x, offset_x);
+        rect.y = safe_add(rect.y, offset_y);
+    }
     const Rect clipped = intersect_rect(rect, clip);
     if (empty_rect(clipped)) {
         return;
@@ -1668,6 +1711,102 @@ void SoftwareRasterizer::rasterize(const DisplayCommand& command,
     case DisplayCommandType::Text:
         break;
     case DisplayCommandType::Image: {
+        if (has_fractional_sampling) {
+            const auto& image = command.image_paint();
+            if (image_painter_.paint_fractional_clipped == nullptr) {
+                report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                  "paint-fractional-image-refused",
+                                  "Image painter does not support fractional sampling",
+                                  std::to_string(image.image_handle));
+                break;
+            }
+
+            Rect image_clip = clip;
+            const auto& background_clip = image.background_paint_clip;
+            const bool has_background_clip = background_clip.dx != 0 || background_clip.dy != 0 ||
+                background_clip.width != 0 || background_clip.height != 0;
+            Rect background_painting_rect;
+            if (has_background_clip) {
+                if (background_clip.width == 0 || background_clip.height == 0 ||
+                    !translate_checked({rect.x, rect.y, background_clip.width, background_clip.height},
+                        background_clip.dx, background_clip.dy, background_painting_rect)) {
+                    report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                      "paint-image-clip-invalid",
+                                      "Background image has invalid fractional painting clip metadata");
+                    break;
+                }
+                image_clip = intersect_rect(image_clip, background_painting_rect);
+            }
+
+            const Rect write_clip = intersect_rect(
+                intersect_rect(intersect_rect(image_clip, rect), fractional_sample_bounds),
+                target_rect(target));
+            if (empty_rect(write_clip)) break;
+
+            const auto invoke = [&](FrameBuffer& surface, Rect destination,
+                                    Rect sample_rect, Rect callback_clip) {
+                const ImagePaintFractionalRequest request{destination, sample_rect,
+                    fractional_sampling, callback_clip, image.image_handle,
+                    image.object_fit, image.object_position, image.image_rendering};
+                return image_painter_.paint_fractional_clipped(
+                    surface, request, image_painter_.context);
+            };
+            const int image_clip_radius = image.border_radius;
+            const int image_clip_radius_y = effective_vertical_radius(
+                image_clip_radius, image.border_radius_y);
+            const Rect rounded_rect = has_background_clip ? background_painting_rect : rect;
+            if (!has_corner_radius(image_clip_radius) && image_clip_radius_y == 0) {
+                if (!invoke(target, rect, sampling_anchor, write_clip)) {
+                    report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                      "paint-fractional-image-refused",
+                                      "Fractional image painter refused the command",
+                                      std::to_string(image.image_handle));
+                }
+                break;
+            }
+
+            const Rect visible = write_clip;
+            FrameBuffer local_buffer;
+            FrameBuffer& image_buffer = scratch != nullptr ? scratch->temporary_surface : local_buffer;
+            if (!prepare_temporary_surface(image_buffer, visible.width, visible.height)) {
+                report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                  "paint-fractional-image-allocation-refused",
+                                  "Fractional rounded image surface allocation failed",
+                                  std::to_string(image.image_handle));
+                break;
+            }
+            Rect local_destination, local_sampling;
+            if (!translate_checked(rect, -static_cast<std::int64_t>(visible.x),
+                                   -static_cast<std::int64_t>(visible.y), local_destination) ||
+                !translate_checked(sampling_anchor, -static_cast<std::int64_t>(visible.x),
+                                   -static_cast<std::int64_t>(visible.y), local_sampling)) {
+                report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                  "paint-fractional-image-invalid",
+                                  "Fractional rounded image translation overflowed",
+                                  std::to_string(image.image_handle));
+                break;
+            }
+            const Rect local_clip{0, 0, visible.width, visible.height};
+            if (!invoke(image_buffer, local_destination, local_sampling, local_clip)) {
+                report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
+                                  "paint-fractional-image-refused",
+                                  "Fractional image painter refused the command",
+                                  std::to_string(image.image_handle));
+                break;
+            }
+            const RasterRoundedRect rounded = prepare_rounded_rect(
+                rounded_rect, image_clip_radius, image_clip_radius_y);
+            const int y_end = safe_edge(visible.y, visible.height);
+            const int x_end = safe_edge(visible.x, visible.width);
+            for (int y = visible.y; y < y_end; ++y) {
+                for (int x = visible.x; x < x_end; ++x) {
+                    const int coverage = rounded_rect_coverage(rounded, x, y);
+                    blend_pixel_unchecked(target, x, y,
+                        with_coverage(image_buffer.pixel(x - visible.x, y - visible.y), coverage));
+                }
+            }
+            break;
+        }
         Rect image_clip = clip;
         const bool has_background_clip = command.image_paint().background_paint_clip.dx != 0 ||
             command.image_paint().background_paint_clip.dy != 0 ||

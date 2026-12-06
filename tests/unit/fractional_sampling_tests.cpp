@@ -1,4 +1,4 @@
-#include "render_core/fractional_sampling.h"
+#include "render_core/software_renderer.h"
 
 #include <iostream>
 #include <limits>
@@ -114,10 +114,124 @@ void pixel_bounds() {
           output.width == previous.width && output.height == previous.height,
           "overflowing rational addition refuses atomically");
 }
+
+struct ImagePainterCapture {
+    int integer_calls = 0;
+    int fractional_calls = 0;
+    bool accept_fractional = true;
+    ImagePaintFractionalRequest fractional_request;
+};
+
+bool integer_image_paint(FrameBuffer& target, const ImagePaintRequest& request, void* context) {
+    auto& capture = *static_cast<ImagePainterCapture*>(context);
+    ++capture.integer_calls;
+    for (int y = request.destination.y; y < request.destination.y + request.destination.height; ++y)
+        for (int x = request.destination.x; x < request.destination.x + request.destination.width; ++x)
+            target.pixel(x, y) = {211, 13, 17, 255};
+    return true;
+}
+
+bool fractional_image_paint(FrameBuffer& target, const ImagePaintFractionalRequest& request,
+                            void* context) {
+    auto& capture = *static_cast<ImagePainterCapture*>(context);
+    ++capture.fractional_calls;
+    capture.fractional_request = request;
+    if (!capture.accept_fractional) return false;
+    for (int y = request.clip.y; y < request.clip.y + request.clip.height; ++y)
+        for (int x = request.clip.x; x < request.clip.x + request.clip.width; ++x)
+            target.pixel(x, y) = {19, 31, 47, 255};
+    return true;
+}
+
+bool all_pixels_are(const FrameBuffer& frame, Color expected) {
+    for (int y = 0; y < frame.height; ++y)
+        for (int x = 0; x < frame.width; ++x)
+            if (frame.pixel(x, y).r != expected.r || frame.pixel(x, y).g != expected.g ||
+                frame.pixel(x, y).b != expected.b || frame.pixel(x, y).a != expected.a) return false;
+    return true;
+}
+
+void fractional_image_painter_dispatch() {
+    const Color initial{3, 5, 7, 255};
+    ImagePainterCapture capture;
+    ImagePainter painter;
+    painter.paint = integer_image_paint;
+    painter.context = &capture;
+    painter.paint_fractional_clipped = fractional_image_paint;
+    SoftwareRasterizer rasterizer(painter);
+
+    FrameBuffer target(24, 24, initial);
+    DisplayCommand command(DisplayCommandType::Image);
+    command.rect = {2, 3, 7, 6};
+    command.image_paint().image_handle = 42;
+    rasterizer.rasterize(command, target, {0, 0, 24, 24});
+    check(capture.integer_calls == 1 && capture.fractional_calls == 0,
+          "empty packet keeps the existing integer image callback");
+
+    const FractionalSampling sampling{{1, 3}, {1, 4}, {20, 3}, {23, 4}};
+    command.sampling_rect = command.rect;
+    check(encode_fractional_sampling(sampling, command.text), "fractional packet encodes for paint");
+    target.clear(initial);
+    rasterizer.rasterize(command, target, {6, 8, 2, 2}, 3, 4);
+    check(capture.integer_calls == 1 && capture.fractional_calls == 1,
+          "fractional packets dispatch only to the fractional callback");
+    const auto& request = capture.fractional_request;
+    check(request.rect.x == 5 && request.rect.y == 7 && request.rect.width == 7 && request.rect.height == 6,
+          "fractional callback receives translated destination geometry");
+    check(request.sampling_rect.x == 5 && request.sampling_rect.y == 7 &&
+          request.sampling.x.numerator == 1 && request.sampling.x.denominator == 3 &&
+          request.sampling.width.numerator == 20 && request.sampling.width.denominator == 3,
+          "fractional callback receives its translated anchor and exact packet values");
+    check(request.clip.x == 6 && request.clip.y == 8 && request.clip.width == 2 && request.clip.height == 2,
+          "fractional callback clip limits writes without rescaling the destination");
+    check(target.pixel(6, 8).r == 19 && target.pixel(7, 9).b == 47 &&
+          target.pixel(5, 8).r == initial.r,
+          "fractional callback writes only the admitted crop");
+
+    const FractionalSampling rounded_sampling{{1, 2}, {1, 2}, {1, 1}, {1, 1}};
+    check(encode_fractional_sampling(rounded_sampling, command.text), "rounded fractional packet encodes");
+    command.sampling_rect = {2, 3, 2, 2};
+    command.rect = command.sampling_rect;
+    command.image_paint().border_radius = 1;
+    target.clear(initial);
+    rasterizer.rasterize(command, target, {0, 0, 24, 24});
+    check(capture.fractional_calls == 2 && request.clip.width == 1 && request.clip.height == 1,
+          "rounded fractional callback receives the exact covered pixel area");
+    const Color rounded_pixel = target.pixel(2, 3);
+    check(rounded_pixel.r != initial.r || rounded_pixel.g != initial.g || rounded_pixel.b != initial.b,
+          "rounded fractional image composites the admitted sample");
+    command.image_paint().border_radius = 0;
+
+    const int calls_before_failure = capture.fractional_calls;
+    target.clear(initial);
+    capture.accept_fractional = false;
+    rasterizer.rasterize(command, target, {0, 0, 24, 24});
+    check(capture.fractional_calls == calls_before_failure + 1 && all_pixels_are(target, initial),
+          "fractional callback refusal preserves the destination");
+
+    capture.accept_fractional = true;
+    const auto valid_packet = command.text;
+    command.text = "JFFS-bad";
+    const int calls_before_malformed = capture.fractional_calls;
+    target.clear(initial);
+    rasterizer.rasterize(command, target, {0, 0, 24, 24});
+    check(capture.fractional_calls == calls_before_malformed && all_pixels_are(target, initial),
+          "malformed fractional packets are refused before painting");
+    command.text = valid_packet;
+
+    ImagePainter legacy_only = painter;
+    legacy_only.paint_fractional_clipped = nullptr;
+    SoftwareRasterizer missing_fractional_painter(legacy_only);
+    target.clear(initial);
+    const int integer_calls_before_missing = capture.integer_calls;
+    missing_fractional_painter.rasterize(command, target, {0, 0, 24, 24});
+    check(capture.integer_calls == integer_calls_before_missing && all_pixels_are(target, initial),
+          "missing fractional callback never falls back to integer resampling");
+}
 }
 
 int fractional_sampling_tests_main() {
-    try {codec(); pixel_bounds(); return 0;}
+    try {codec(); pixel_bounds(); fractional_image_painter_dispatch(); return 0;}
     catch (const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }
 #ifdef JELLYFRAME_FRACTIONAL_SAMPLING_STANDALONE

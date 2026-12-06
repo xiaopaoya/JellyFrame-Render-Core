@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "render_core/diagnostics.h"
+#include "render_core/fractional_sampling.h"
 #include "render_core/geometry.h"
 #include "render_core/host.h"
 #include "render_core/layer_tree.h"
@@ -150,6 +151,24 @@ using ImagePaintCallback = bool (*)(FrameBuffer& target,
                                     const ImagePaintRequest& request,
                                     void* context);
 
+// Borrowed for this synchronous callback. Sampling offsets are relative to
+// sampling_rect. `clip` limits writes and never rescales the sample geometry.
+struct ImagePaintFractionalRequest {
+    Rect rect;
+    Rect sampling_rect;
+    FractionalSampling sampling;
+    Rect clip;
+    std::uint32_t image_handle = 0;
+    ObjectFit object_fit = ObjectFit::Fill;
+    ObjectPosition object_position;
+    ImageRendering image_rendering = ImageRendering::Auto;
+};
+
+// False must leave the target unchanged. Successful callbacks must be
+// translation/crop invariant and write only within request.clip.
+using ImagePaintFractionalClippedCallback = bool (*)(
+    FrameBuffer& target, const ImagePaintFractionalRequest& request, void* context);
+
 // The callback and context are borrowed through the final raster/compositor
 // call. Neither callback return value nor a display command transfers ownership.
 struct ImagePainter {
@@ -158,6 +177,7 @@ struct ImagePainter {
     // Samplers that can bleed beyond the
     // supplied rect must leave this false.
     bool writes_only_within_rect = false;
+    ImagePaintFractionalClippedCallback paint_fractional_clipped = nullptr;
 };
 
 // A port supplies a monotonic microsecond clock only for profiling. The
