@@ -1182,6 +1182,65 @@ void linear_gradient_background_emits_gradient_command() {
 #endif
 }
 
+void repeated_gradient_keeps_padding_box_phase_across_transparent_border() {
+#if !JELLYFRAME_RENDER_CORE_MODERN_PAINT_ENABLED
+    return;
+#endif
+    auto pipeline = build_pipeline(
+        "<body><section class='tile'></section></body>",
+        ".tile { box-sizing: border-box; width: 80px; height: 64px; border: 4px solid transparent; "
+        "padding: 4px; background-image: linear-gradient(to right, #ff0000, #0000ff); }");
+    check(pipeline.layer_tree != nullptr, "transparent-border repeated-gradient fixture builds");
+
+    LayerTreeBuilder builder;
+    const DisplayList commands = builder.flatten(*pipeline.layer_tree);
+    std::vector<Rect> tiles;
+    for (const DisplayCommand& command : commands) {
+        if (command.type() == DisplayCommandType::LinearGradient) {
+            tiles.push_back(command.rect);
+        }
+    }
+    std::sort(tiles.begin(), tiles.end(), [](Rect left, Rect right) {
+        return left.y == right.y ? left.x < right.x : left.y < right.y;
+    });
+    const Rect expected[] = {
+        {-68, -52, 72, 56}, {4, -52, 72, 56}, {76, -52, 72, 56},
+        {-68, 4, 72, 56}, {4, 4, 72, 56}, {76, 4, 72, 56},
+        {-68, 60, 72, 56}, {4, 60, 72, 56}, {76, 60, 72, 56},
+    };
+    check(tiles.size() == std::size(expected), "default repeat emits every tile covering the border-box clip");
+    for (std::size_t index = 0; index < tiles.size(); ++index) {
+        check(tiles[index].x == expected[index].x && tiles[index].y == expected[index].y &&
+              tiles[index].width == expected[index].width && tiles[index].height == expected[index].height,
+              "repeated gradient sampling remains anchored at the padding-box origin");
+    }
+
+    const FrameBuffer frame = SoftwareCompositor{}.render(*pipeline.layer_tree, 96, 80, Color{255,255,255,255});
+    const auto pixel = [&](int x, int y) { return frame.pixel(x, y); };
+    const auto same = [](Color left, Color right) {
+        return left.r == right.r && left.g == right.g && left.b == right.b && left.a == right.a;
+    };
+    check(same(pixel(0, 8), pixel(72, 8)) && same(pixel(4, 8), pixel(76, 8)),
+          "transparent side borders repeat the same gradient phase each tile period");
+    check(pixel(0, 8).b > pixel(0, 8).r && pixel(4, 8).r > pixel(4, 8).b &&
+          (pixel(0, 8).r != 255 || pixel(0, 8).g != 255 || pixel(0, 8).b != 255),
+          "transparent side border shows a non-white tile phase distinct from the padding edge");
+    check(same(pixel(84, 68), Color{255,255,255,255}), "pixels outside the border box remain clear");
+
+    auto vertical_pipeline = build_pipeline(
+        "<body><section class='tile'></section></body>",
+        ".tile { box-sizing: border-box; width: 80px; height: 64px; border: 4px solid transparent; "
+        "padding: 4px; background-image: linear-gradient(to bottom, #ff0000, #0000ff); }");
+    const FrameBuffer vertical_frame = SoftwareCompositor{}.render(
+        *vertical_pipeline.layer_tree, 96, 80, Color{255,255,255,255});
+    const auto vertical_pixel = [&](int x, int y) { return vertical_frame.pixel(x, y); };
+    check(same(vertical_pixel(8, 0), vertical_pixel(8, 56)) &&
+          vertical_pixel(8, 0).b > vertical_pixel(8, 0).r &&
+          vertical_pixel(8, 4).r > vertical_pixel(8, 4).b &&
+          !same(vertical_pixel(8, 0), vertical_pixel(8, 4)),
+          "transparent top border shows the neighboring vertical tile at the padding-box phase");
+}
+
 void outline_and_text_shadow_emit_paint_commands() {
     test::CoreTextTestFixture fonts;
     auto pipeline = build_pipeline_with_core_text(
@@ -2406,6 +2465,7 @@ int main() {
         flatten_into_reuses_storage_and_matches_flatten();
         rounded_equal_border_emits_stroke_command();
         linear_gradient_background_emits_gradient_command();
+        repeated_gradient_keeps_padding_box_phase_across_transparent_border();
         outline_and_text_shadow_emit_paint_commands();
         outline_offset_expands_focus_stroke_without_affecting_layout();
         z_index_orders_child_layers();
