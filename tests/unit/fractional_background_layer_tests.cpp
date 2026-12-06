@@ -83,6 +83,47 @@ void fractional_repeat_emits_owned_sampling_tiles() {
           "single no-repeat backgrounds also preserve fractional placement");
 }
 
+void fractional_space_keeps_integral_tiles_on_integer_path() {
+    Node node{NodeType::Element};
+    node.tag_name = "section";
+    LayoutBox box;
+    box.node = &node;
+    box.rect = {0, 0, 25, 8};
+    box.style.background_color = {255, 255, 0, 255};
+    box.style.background_layer_count = 1;
+    auto& layer = box.style.background_layers[0];
+    layer.kind = BackgroundLayerKind::Url;
+    layer.image.resource_id = 1;
+    layer.image.repeat_x = BackgroundImageRepeat::Space;
+    layer.image.repeat_y = BackgroundImageRepeat::NoRepeat;
+
+    ResolverState resolver;
+    LayerTreeBuilderOptions options;
+    options.image_resolver = {resolve_background, &resolver};
+    LayerTreeBuilder builder(options);
+    const auto tree = builder.build(box);
+    check(tree != nullptr, "fractional space background builds a layer tree");
+    const auto commands = builder.flatten(*tree);
+    check(commands.size() == 4 && commands.front().type() == DisplayCommandType::FillRect,
+          "fractional space emits the background followed by its three tiles");
+
+    const auto& first = commands[1];
+    const auto& middle = commands[2];
+    const auto& last = commands[3];
+    check(first.type() == DisplayCommandType::Image && first.rect.x == 0 &&
+          first.rect.width == 8 && first.text.empty(),
+          "integral first space tile keeps its own integer destination");
+    FractionalSampling sampling;
+    check(middle.type() == DisplayCommandType::Image &&
+          decode_fractional_sampling(middle.text, sampling) &&
+          middle.rect.width == 25 && middle.sampling_rect.x == 8 &&
+          sampling.x.numerator == 1 && sampling.x.denominator == 2,
+          "the half-pixel space tile retains its fractional sample packet");
+    check(last.type() == DisplayCommandType::Image && last.rect.x == 17 &&
+          last.rect.width == 8 && last.text.empty(),
+          "integral last space tile keeps its own integer destination");
+}
+
 struct RasterCapture {
     int calls = 0;
 };
@@ -142,6 +183,7 @@ void emitted_background_tiles_replay_pixels() {
 int main() {
     try {
         fractional_repeat_emits_owned_sampling_tiles();
+        fractional_space_keeps_integral_tiles_on_integer_path();
         emitted_background_tiles_replay_pixels();
         std::cout << "Fractional LayerTree background image integration passed\n";
         return 0;

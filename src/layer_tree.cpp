@@ -1537,13 +1537,19 @@ void paint_background_image(const LayoutBox& box, const BackgroundImageStyleValu
                         try {
                             display_list.reserve(image_begin + fractional_plan.count);
                             for (std::size_t i = 0; i < fractional_plan.count; ++i) {
-                                push_image(display_list, background_areas.painting_area,
-                                    background_resource.image_handle, ObjectFit::Fill, {},
-                                    box.style.image_rendering, background_areas.painting_radius,
+                                const auto& tile = fractional_plan.tiles[i];
+                                const bool requires_fractional_sampling = !tile.packet.empty();
+                                const Rect destination = requires_fractional_sampling
+                                    ? background_areas.painting_area : tile.sampling_rect;
+                                push_image(display_list, destination, background_resource.image_handle,
+                                    ObjectFit::Fill, {}, box.style.image_rendering,
+                                    background_areas.painting_radius,
                                     background_areas.painting_radius_y);
                                 auto& command = display_list.back();
-                                command.sampling_rect = fractional_plan.tiles[i].sampling_rect;
-                                command.text = fractional_plan.tiles[i].packet;
+                                if (requires_fractional_sampling) {
+                                    command.sampling_rect = tile.sampling_rect;
+                                    command.text = tile.packet;
+                                }
                                 command.image_paint().background_paint_clip = clips[i];
                             }
                             return;
