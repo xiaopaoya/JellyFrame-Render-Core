@@ -1463,39 +1463,21 @@ void SoftwareRasterizer::rasterize(const DisplayCommand& command,
                           "Legacy text commands require Core-prepared text");
         return;
     }
-    const bool fractional_kind = command.type() == DisplayCommandType::Image ||
-        command.type() == DisplayCommandType::LinearGradient ||
-        command.type() == DisplayCommandType::ConicGradient ||
-        command.type() == DisplayCommandType::RadialGradient;
-    const bool has_fractional_sampling = fractional_kind && !command.text.empty();
+    const bool has_fractional_sampling = detail::has_fractional_sampling_payload(command);
     FractionalSampling fractional_sampling;
     Rect sampling_anchor;
     Rect fractional_sample_bounds;
-    const auto translate_checked = [](Rect source, std::int64_t dx, std::int64_t dy,
-                                     Rect& output) noexcept {
-        const auto x = static_cast<std::int64_t>(source.x) + dx;
-        const auto y = static_cast<std::int64_t>(source.y) + dy;
-        const auto right = x + source.width;
-        const auto bottom = y + source.height;
-        const auto minimum = static_cast<std::int64_t>(std::numeric_limits<int>::min());
-        const auto maximum = static_cast<std::int64_t>(std::numeric_limits<int>::max());
-        if (source.width < 0 || source.height < 0 || x < minimum || x > maximum ||
-            y < minimum || y > maximum || right < minimum || right > maximum ||
-            bottom < minimum || bottom > maximum) return false;
-        output = {static_cast<int>(x), static_cast<int>(y), source.width, source.height};
-        return true;
-    };
     Rect rect = command.rect;
     if (has_fractional_sampling) {
         if (!decode_fractional_sampling(command.text, fractional_sampling) ||
             command.sampling_rect.width <= 0 || command.sampling_rect.height <= 0 ||
-            !translate_checked(command.rect, offset_x, offset_y, rect) ||
-            !translate_checked(command.sampling_rect, offset_x, offset_y, sampling_anchor) ||
+            !detail::translate_rect_checked(command.rect, offset_x, offset_y, rect) ||
+            !detail::translate_rect_checked(command.sampling_rect, offset_x, offset_y, sampling_anchor) ||
             !detail::fractional_sampling_pixel_bounds(sampling_anchor, fractional_sampling,
                                                        fractional_sample_bounds)) {
             report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
                               "paint-fractional-sampling-invalid",
-                              "Fractional image command contains invalid packet or geometry");
+                              "Fractional paint command contains invalid packet or geometry");
             return;
         }
         if (command.type() != DisplayCommandType::Image) {
@@ -1728,7 +1710,7 @@ void SoftwareRasterizer::rasterize(const DisplayCommand& command,
             Rect background_painting_rect;
             if (has_background_clip) {
                 if (background_clip.width == 0 || background_clip.height == 0 ||
-                    !translate_checked({rect.x, rect.y, background_clip.width, background_clip.height},
+                    !detail::translate_rect_checked({rect.x, rect.y, background_clip.width, background_clip.height},
                         background_clip.dx, background_clip.dy, background_painting_rect)) {
                     report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
                                       "paint-image-clip-invalid",
@@ -1776,9 +1758,9 @@ void SoftwareRasterizer::rasterize(const DisplayCommand& command,
                 break;
             }
             Rect local_destination, local_sampling;
-            if (!translate_checked(rect, -static_cast<std::int64_t>(visible.x),
+            if (!detail::translate_rect_checked(rect, -static_cast<std::int64_t>(visible.x),
                                    -static_cast<std::int64_t>(visible.y), local_destination) ||
-                !translate_checked(sampling_anchor, -static_cast<std::int64_t>(visible.x),
+                !detail::translate_rect_checked(sampling_anchor, -static_cast<std::int64_t>(visible.x),
                                    -static_cast<std::int64_t>(visible.y), local_sampling)) {
                 report_diagnostic(diagnostics_, DiagnosticStage::Paint, DiagnosticSeverity::Warning,
                                   "paint-fractional-image-invalid",

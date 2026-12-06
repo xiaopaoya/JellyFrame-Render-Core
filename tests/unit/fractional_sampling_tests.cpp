@@ -1,4 +1,5 @@
 #include "render_core/software_renderer.h"
+#include "render_core/layer_tree.h"
 
 #include <iostream>
 #include <limits>
@@ -228,11 +229,78 @@ void fractional_image_painter_dispatch() {
     check(capture.integer_calls == integer_calls_before_missing && all_pixels_are(target, initial),
           "missing fractional callback never falls back to integer resampling");
 }
+
+void fractional_image_layer_translation() {
+    DisplayCommand image(DisplayCommandType::Image);
+    image.rect = {4, 3, 5, 3};
+    image.sampling_rect = {2, 3, 7, 3};
+    const FractionalSampling sampling{{1, 3}, {1, 2}, {20, 3}, {5, 2}};
+    check(encode_fractional_sampling(sampling, image.text), "encode fractional layer image");
+
+    DisplayCommand moved_anchor = image;
+    ++moved_anchor.sampling_rect.x;
+    check(!display_commands_equal(image, moved_anchor), "different sampling anchors change image equality");
+
+    DisplayCommand would_overflow = image;
+    would_overflow.sampling_rect.x = std::numeric_limits<int>::max() - image.sampling_rect.width;
+    const DisplayCommand original = would_overflow;
+    check(!translate_display_command(would_overflow, 1, 0) &&
+          display_commands_equal(would_overflow, original), "overflow leaves the whole command unchanged");
+
+    LayerNode layer;
+    layer.bounds = {0, 0, 10, 10};
+    layer.has_clip = true;
+    layer.clip_rect = {5, 3, 3, 3};
+    layer.transform.translate_x = 3.0F;
+    layer.transform.translate_y = 2.0F;
+    layer.display_list.push_back(image);
+    const auto flattened = LayerTreeBuilder{}.flatten_with_clip_metadata(layer);
+    check(flattened.display_list.size() == 1 && flattened.clips.size() == 1,
+          "flattening retains the image and its separate clip");
+    const auto& command = flattened.display_list.front();
+    check(command.rect.x == 7 && command.rect.y == 5 &&
+          command.sampling_rect.x == 5 && command.sampling_rect.y == 5 &&
+          command.sampling_rect.width == 7 && command.text == image.text,
+          "flattening translates both coordinate spaces and preserves exact sampling bytes");
+
+    ImagePainter painter;
+    painter.paint_fractional_clipped = [](FrameBuffer& target,
+                                          const ImagePaintFractionalRequest& request, void*) {
+        for (int y = request.clip.y; y < request.clip.y + request.clip.height; ++y) {
+            for (int x = request.clip.x; x < request.clip.x + request.clip.width; ++x) {
+                target.pixel(x, y) = {static_cast<std::uint8_t>(x - request.sampling_rect.x + 1),
+                                      static_cast<std::uint8_t>(y - request.sampling_rect.y + 1), 0, 255};
+            }
+        }
+        return true;
+    };
+    const Color background{0, 0, 0, 255};
+    const auto retained = SoftwareCompositor(painter).render(layer, 16, 16, background);
+    FrameBuffer replayed(16, 16, background);
+    SoftwareRasterizer(painter).rasterize(command, replayed, flattened.clips.front().rect);
+    check(retained.pixel(8, 5).r == 4 && replayed.pixel(8, 5).r == 4,
+          "clipping preserves the sample phase inside the flattened layer");
+    for (int y = 0; y < retained.height; ++y) {
+        for (int x = 0; x < retained.width; ++x) {
+            check(retained.pixel(x, y).r == replayed.pixel(x, y).r &&
+                  retained.pixel(x, y).g == replayed.pixel(x, y).g,
+                  "retained and flattened layer paths agree pixel by pixel");
+        }
+    }
+}
 }
 
 int fractional_sampling_tests_main() {
-    try {codec(); pixel_bounds(); fractional_image_painter_dispatch(); return 0;}
-    catch (const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
+    try {
+        codec();
+        pixel_bounds();
+        fractional_image_painter_dispatch();
+        fractional_image_layer_translation();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }
 #ifdef JELLYFRAME_FRACTIONAL_SAMPLING_STANDALONE
 int main() {return fractional_sampling_tests_main();}

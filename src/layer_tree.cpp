@@ -1336,9 +1336,13 @@ void translate_display_commands(DisplayList& display_list, std::size_t begin, in
     if (dx == 0 && dy == 0) {
         return;
     }
+    std::size_t next = begin;
     for (std::size_t index = begin; index < display_list.size(); ++index) {
-        translate_display_command(display_list[index], dx, dy);
+        if (!translate_display_command(display_list[index], dx, dy)) continue;
+        if (next != index) display_list[next] = std::move(display_list[index]);
+        ++next;
     }
+    display_list.resize(next);
 }
 
 #if JELLYFRAME_RENDER_CORE_ADVANCED_FORMS_ENABLED
@@ -1903,7 +1907,7 @@ void append_flattened_command(DisplayList& output,
         return;
     }
     DisplayCommand flattened = command;
-    translate_display_command(flattened, translate_x, translate_y);
+    if (!translate_display_command(flattened, translate_x, translate_y)) return;
     const bool has_affine_transform = !identity_transform(transform);
     // A frame clip is applied in destination space by the value-frame
     // Frame clips are consumed in destination space. A v4 source-clip index
