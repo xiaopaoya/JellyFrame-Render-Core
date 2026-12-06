@@ -1992,12 +1992,40 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
     for (auto* child : ordered) {
         if (is_out_of_flow_positioned(child->style)) continue;
         const auto& s = child->style;
-        if (s.display != Display::Block || !child->node || child->node->type == NodeType::Text || is_form_control(*child->node)) return false;
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+        const bool anonymous_text = parent.contextual && is_anonymous_flex_grid_text(*child);
+#else
+        constexpr bool anonymous_text = false;
+#endif
+        if (s.display != Display::Block || (!child->node && !anonymous_text) ||
+            (child->node && (child->node->type == NodeType::Text || is_form_control(*child->node))))
+            return false;
         const auto preferred = computed_size_units(s,row?SizeProperty::Width:SizeProperty::Height,main_size);
         const auto basis = computed_size_units(s,SizeProperty::FlexBasis,main_size);
         const auto minimum = computed_size_units(s,row?SizeProperty::MinWidth:SizeProperty::MinHeight,main_size);
         const auto maximum = computed_size_units(s,row?SizeProperty::MaxWidth:SizeProperty::MaxHeight,main_size);
-        if (preferred < -1 || basis < -1 || minimum < -1 || maximum < -1 || (preferred < 0 && basis < 0)) return false;
+        if (preferred < -1 || basis < -1 || minimum < -1 || maximum < -1) return false;
+        std::int64_t intrinsic_minimum = -1;
+        std::int64_t intrinsic_maximum = -1;
+        const auto auto_min_kind = flex_auto_min_kind(s,
+            row ? FlexMainAxis::Horizontal : FlexMainAxis::Vertical);
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+        const bool needs_intrinsic_base = row && preferred < 0 && basis < 0;
+        const bool needs_intrinsic_minimum = row && minimum < 0 &&
+            auto_min_kind == FlexAutoMinKind::Content && !has_aspect_ratio(s);
+        const bool contextual_text_item = parent.contextual &&
+            ((child->children.size() == 1 && child->children.front()->node &&
+                child->children.front()->node->type == NodeType::Text) ||
+             is_anonymous_flex_grid_text(*child));
+        const bool needs_intrinsic_text = (needs_intrinsic_base || needs_intrinsic_minimum) &&
+            contextual_text_item;
+        if (needs_intrinsic_text &&
+            !parent.contextual->measure_flex_intrinsic_width(*child, *box.node,
+                intrinsic_minimum, intrinsic_maximum)) return false;
+        if (needs_intrinsic_base && !needs_intrinsic_text) return false;
+#else
+        if (preferred < 0 && basis < 0) return false;
+#endif
         const auto alignment = flex_cross_axis_alignment(*child,box.style.align_items);
         const auto cross_basis = row ? fixed_height : width;
         const auto cross_preferred = computed_size_units(s,row?SizeProperty::Height:SizeProperty::Width,cross_basis);
@@ -2007,12 +2035,13 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
             (!row && cross_preferred < 0 && alignment != AlignItems::Stretch)) return false;
         FlexLengthPrecisionItem item;
         item.child=child;
-        item.base=outer(s,row,basis>=0?basis:preferred);
+        const auto base_size = basis >= 0 ? basis : preferred >= 0 ? preferred : intrinsic_maximum;
+        item.base=outer(s,row,base_size);
         item.inner_base=std::max<std::int64_t>(0,item.base-decoration(s,row));
         item.minimum=minimum<0?decoration(s,row):outer(s,row,minimum);
         item.maximum=maximum<0?-1:outer(s,row,maximum);
         if (minimum<0) {
-            const auto kind=flex_auto_min_kind(s,row?FlexMainAxis::Horizontal:FlexMainAxis::Vertical);
+            const auto kind=auto_min_kind;
             if (kind==FlexAutoMinKind::Unresolved) return false;
             if (kind==FlexAutoMinKind::Content) {
                 FlexAutoMinInput input;
@@ -2028,7 +2057,7 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
                     input.ratio_cross=row?s.aspect_ratio_height:s.aspect_ratio_width;
                     input.ratio_uses_border_box=s.box_sizing_border_box;
                 }
-                const auto& tag=child->node->tag_name;
+                const auto& tag=child->node ? child->node->tag_name : std::string{};
                 const bool special=tag=="img" || tag=="video" || tag=="canvas" || tag=="object" ||
                     tag=="embed" || tag=="iframe" || tag=="br" || tag=="hr";
                 // Only empty ordinary boxes have a source-proven zero content
@@ -2036,6 +2065,10 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
                 // inferred from prior rectangles or Grid's width estimate.
                 input.content_complete=child->children.empty() && !special;
                 if (input.content_complete)input.content_size_units=input.main_decoration_units;
+                if (intrinsic_minimum >= 0) {
+                    input.content_complete = true;
+                    input.content_size_units = intrinsic_minimum + input.main_decoration_units;
+                }
                 const auto result=flex_auto_minimum(input);
                 if (result.status!=FlexAutoMinStatus::Complete)return false;
                 item.minimum=result.minimum_border_box_units;
@@ -2071,8 +2104,18 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
         } else if(row) {
             auto probe=make_context(item,0,0);
             std::int64_t flow=std::numeric_limits<std::int64_t>::min();
-            const auto result=layout_box(child,0,0,project_size_edge(width),legacy_height,depth+1,&probe,&flow);
-            if(flow==std::numeric_limits<std::int64_t>::min()) flow=static_cast<std::int64_t>(result)*1000;
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+            if (parent.contextual && is_anonymous_flex_grid_text(child)) {
+                flow = parent.contextual->prepare_anonymous_text_item(child, *box.node, 0, 0,
+                    probe.allocated_width);
+                if (parent.contextual->status != contextual_text::Status::ok) return false;
+            } else {
+#endif
+                const auto result=layout_box(child,0,0,project_size_edge(width),legacy_height,depth+1,&probe,&flow);
+                if(flow==std::numeric_limits<std::int64_t>::min()) flow=static_cast<std::int64_t>(result)*1000;
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+            }
+#endif
             cross[index]=std::max<std::int64_t>(0,flow-margins(child.style,false));
             cross_size=std::max(cross_size,cross[index]+margins(child.style,false));
         } else {
@@ -2129,8 +2172,18 @@ bool LayoutEngine::layout_precise_flex(LayoutBox& box, std::int64_t width, std::
         const auto shift=alignment==AlignItems::Center?cross_free/2:alignment==AlignItems::End?cross_free:0;
         if(row) context.y+=shift+static_cast<std::int64_t>(s.margin.top)*1000;
         else context.x+=shift+static_cast<std::int64_t>(s.margin_left_auto?0:s.margin.left)*1000;
-        layout_box(child,project_size_edge(context.x),project_size_edge(context.y),project_size_edge(width),
-            legacy_height,depth+1,&context);
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+        if (parent.contextual && is_anonymous_flex_grid_text(child)) {
+            parent.contextual->prepare_anonymous_text_item(child, *box.node, context.x, context.y,
+                context.allocated_width);
+            if (parent.contextual->status != contextual_text::Status::ok) return false;
+        } else {
+#endif
+            layout_box(child,project_size_edge(context.x),project_size_edge(context.y),project_size_edge(width),
+                legacy_height,depth+1,&context);
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+        }
+#endif
         cursor+=leading+item.target+trailing+gap+extra_gap;
     }
     natural_height=row?cross_size:fixed_height;
@@ -2192,6 +2245,70 @@ int LayoutEngine::layout_precise_block(LayoutBox& box, int height, std::size_t d
         viewport_root ? context.height : std::int64_t{-1};
     std::int64_t children_units = 0;
 #if JELLYFRAME_RENDER_CORE_FLEX_GRID_ENABLED
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+    if (style.display == Display::Grid && context.contextual) {
+        const auto count = box.children.size();
+        if (!box.node || count == 0 || count > style.grid_template_column_widths.size() ||
+            style.grid_template_column_count != static_cast<int>(count) ||
+            style.grid_template_row_count != 0 || style.justify_content != JustifyContent::Start ||
+            (style.align_items != AlignItems::Start && style.align_items != AlignItems::Stretch)) {
+            context.contextual->status = contextual_text::Status::invalid;
+            if (flow_units) *flow_units = 0;
+            return 0;
+        }
+        std::int64_t occupied = static_cast<std::int64_t>(std::max(0, style.column_gap)) *
+            static_cast<std::int64_t>(count - 1) * 1000;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto track = style.grid_template_column_widths[i];
+            if (track <= 0 || occupied > content_width_units - static_cast<std::int64_t>(track) * 1000) {
+                context.contextual->status = contextual_text::Status::invalid;
+                if (flow_units) *flow_units = 0;
+                return 0;
+            }
+            occupied += static_cast<std::int64_t>(track) * 1000;
+        }
+        std::int64_t row_height = static_cast<std::int64_t>(std::max(0, style.grid_auto_row_min)) * 1000;
+        auto item_x = content_x_units;
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& item = *box.children[i];
+            const auto item_width = static_cast<std::int64_t>(style.grid_template_column_widths[i]) * 1000;
+            std::int64_t item_height = 0;
+            if (item.node == nullptr) {
+                item_height = context.contextual->prepare_anonymous_text_item(
+                    item, *box.node, item_x, content_y_units, item_width);
+            } else {
+                PreciseBoxContext item_context{item_width, -1, item_x, content_y_units};
+                item_context.contextual = context.contextual;
+                item_context.border_origin = true;
+                item_context.allocated_width = item_width;
+                std::int64_t item_flow = std::numeric_limits<std::int64_t>::min();
+                const int legacy_height = layout_box(item, project_size_edge(item_x),
+                    project_size_edge(content_y_units), project_size_edge(item_width), height,
+                    depth + 1, &item_context, &item_flow);
+                item_height = item_flow == std::numeric_limits<std::int64_t>::min()
+                    ? static_cast<std::int64_t>(legacy_height) * 1000 : item_flow;
+                if (item.children.empty())
+                    context.contextual->status = contextual_text::Status::invalid;
+            }
+            if (context.contextual->status != contextual_text::Status::ok || item_height < 0) {
+                if (context.contextual->status == contextual_text::Status::ok)
+                    context.contextual->status = contextual_text::Status::invalid;
+                if (flow_units) *flow_units = 0;
+                return 0;
+            }
+            row_height = std::max(row_height, item_height);
+            item_x += item_width + static_cast<std::int64_t>(std::max(0, style.column_gap)) * 1000;
+        }
+        if (style.align_items == AlignItems::Stretch) {
+            for (auto& child : box.children) {
+                child->content_geometry = {child->content_geometry.x, child->content_geometry.y,
+                    child->content_geometry.width, row_height, false};
+                child->rect.height = project_size_extent(child->content_geometry.y, row_height);
+            }
+        }
+        children_units = row_height;
+    } else
+#endif
     if (style.display == Display::Flex) {
         const auto has_mixed = [](const Style& candidate) {
             for (unsigned index = 0; index < 7; ++index) {
@@ -2579,6 +2696,9 @@ int LayoutEngine::layout_box(LayoutBox& box, int x, int y, int width, int height
         (box.style.display == Display::Block
 #if JELLYFRAME_RENDER_CORE_FLEX_GRID_ENABLED
          || box.style.display == Display::Flex
+#if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
+         || (precision->contextual && box.style.display == Display::Grid)
+#endif
 #endif
         ) &&
         box.node && box.node->type != NodeType::Text && !is_form_control(*box.node)) {

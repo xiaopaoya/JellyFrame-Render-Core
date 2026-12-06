@@ -1,6 +1,7 @@
 #include "contextual_text_layout_internal.h"
 #include "computed_size_geometry.h"
 #include "render_core/text_normalization.h"
+#include "shaped_text_packet.h"
 #include <algorithm>
 #include <climits>
 
@@ -62,6 +63,16 @@ bool uniform_inline_style(const Style& run, const Style& member) {
       member.color.r == run.color.r && member.color.g == run.color.g &&
       member.color.b == run.color.b && member.color.a == run.color.a;
 }
+bool same_anonymous_text_style(const Style& item, const Style& text) {
+  return item.font_size == text.font_size && item.font_weight == text.font_weight &&
+      item.font_family_hash == text.font_family_hash && item.line_height == text.line_height &&
+      item.text_align == text.text_align && item.text_transform == text.text_transform &&
+      item.letter_spacing == text.letter_spacing && item.text_indent == text.text_indent &&
+      item.white_space_nowrap == text.white_space_nowrap &&
+      item.overflow_wrap_anywhere == text.overflow_wrap_anywhere &&
+      item.color.r == text.color.r && item.color.g == text.color.g &&
+      item.color.b == text.color.b && item.color.a == text.color.a;
+}
 }
 contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,std::size_t max_boxes,std::size_t max_depth) {
   using contextual_text::Status;
@@ -76,6 +87,11 @@ contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,st
     std::size_t depth;
     bool flex_item;
     const Style* shared_style = nullptr;
+    bool grid_anonymous_item = false;
+    bool grid_anonymous_source = false;
+    const Style* grid_item_style = nullptr;
+    const Node* grid_dom_owner = nullptr;
+    const Node* grid_text_parent = nullptr;
   };
   std::vector<Pending> pending{{&root,1,false}};
   while(!pending.empty()) {
@@ -84,6 +100,51 @@ contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,st
     ++usage.boxes;--work;
     const auto& o=*next.object;
     if(o.children.size()>max_boxes-usage.boxes||pending.size()>max_boxes-usage.boxes-o.children.size())return status=Status::limit;
+    if (next.grid_anonymous_source) {
+      if (o.type != RenderObjectType::Text || !o.node || o.node->type != NodeType::Text ||
+          !o.children.empty() || next.grid_item_style == nullptr ||
+          o.node->parent != next.grid_text_parent || !plain(o.style) ||
+          !same_anonymous_text_style(*next.grid_item_style, o.style))
+        return status = Status::invalid;
+      if (o.node->text.size() > options.max_source_bytes - usage.source_bytes)
+        return status = Status::limit;
+      usage.source_bytes += o.node->text.size();
+      continue;
+    }
+    if (next.grid_anonymous_item) {
+      const bool anonymous = o.node == nullptr;
+      if (o.type != RenderObjectType::Block || o.style.display != Display::Block ||
+          o.contents_sources || o.children.empty() || !plain(o.style))
+        return status = Status::invalid;
+      if (anonymous) {
+        if (o.children.size() > 128) return status = Status::invalid;
+      } else if (o.node->type != NodeType::Element || o.node->parent != next.grid_dom_owner ||
+          o.children.size() != 1) {
+        return status = Status::invalid;
+      }
+      bool has_visible_source = false;
+      for (const auto& source : o.children) {
+        if (!source || source->type != RenderObjectType::Text || !source->node ||
+            source->node->type != NodeType::Text || source->node->children.size() != 0 ||
+            source->contents_sources ||
+            source->node->parent != (anonymous ? next.grid_dom_owner : o.node) ||
+            source->style.position_type != PositionType::Static ||
+            !same_anonymous_text_style(o.style, source->style) || source->node->text.empty())
+          return status = Status::invalid;
+        has_visible_source = has_visible_source || !is_collapsible_whitespace_text(*source->node);
+      }
+      if (!has_visible_source) return status = Status::invalid;
+      const auto q = std::int64_t(o.style.font_size) * 1000;
+      if (o.style.font_family_hash != options.font_family_hash ||
+          o.style.font_weight != options.binding.weight() || q <= 0 || q > INT_MAX)
+        return status = Status::invalid;
+      if (++expected_paragraphs > options.max_paragraphs) return status = Status::limit;
+      for (auto source = o.children.rbegin(); source != o.children.rend(); ++source)
+        pending.push_back({source->get(), next.depth + 1, false, nullptr,
+            false, true, &o.style, next.grid_dom_owner,
+            anonymous ? next.grid_dom_owner : o.node});
+      continue;
+    }
     if(!plain(o.style, (o.style.display == Display::Flex && o.style.flex_direction == FlexDirection::Column) ||
                      next.flex_item) ||
        !o.node||o.contents_sources)return status=Status::invalid;
@@ -127,10 +188,28 @@ contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,st
         std::int64_t column_occupied = static_cast<std::int64_t>(o.style.row_gap) *
             static_cast<std::int64_t>(o.children.size() - 1);
         for(const auto& item:o.children) {
-          if(!item||item->type!=RenderObjectType::Block||item->style.display!=Display::Block||
-             item->node==nullptr||item->node->type!=NodeType::Element||item->children.size()!=1||
-             item->children[0]==nullptr||item->children[0]->type!=RenderObjectType::Text)
+          if(!item||item->type!=RenderObjectType::Block||item->style.display!=Display::Block)
             return status=Status::invalid;
+          if (item->node == nullptr) {
+            if (!row || wrapped_row || !plain(item->style) || item->children.empty() ||
+                item->children.size() > 128) return status = Status::invalid;
+            bool has_visible_source = false;
+            for (const auto& source : item->children) {
+              if (!source || source->type != RenderObjectType::Text || !source->node ||
+                  source->node->type != NodeType::Text || source->node->parent != o.node ||
+                  source->node->text.empty() || !plain(source->style) || source->contents_sources ||
+                  !same_anonymous_text_style(item->style, source->style))
+                return status = Status::invalid;
+              has_visible_source = has_visible_source || !is_collapsible_whitespace_text(*source->node);
+            }
+            if (!has_visible_source || item->style.font_family_hash != options.font_family_hash ||
+                item->style.font_weight != options.binding.weight()) return status = Status::invalid;
+            continue;
+          }
+          if (item->node->type != NodeType::Element || item->node->parent != o.node ||
+              item->children.size() != 1 || !item->children[0] ||
+              item->children[0]->type != RenderObjectType::Text)
+            return status = Status::invalid;
           if (wrapped_row && (!plain(item->style) || item->style.width < 0 ||
               item->style.width_percent >= 0 || item->style.min_width > 0 || item->style.max_width >= 0 ||
               item->style.min_width_percent >= 0 || item->style.max_width_percent >= 0 ||
@@ -154,6 +233,43 @@ contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,st
           }
         }
         if (!row && column_occupied > o.style.height) return status=Status::invalid;
+      } else if (o.style.display == Display::Grid) {
+#if JELLYFRAME_RENDER_CORE_FLEX_GRID_ENABLED
+        const auto count = o.children.size();
+        if (o.type != RenderObjectType::Block || o.style.width <= 0 || count == 0 || count > 4 ||
+            o.style.width_percent >= 0 || o.style.min_width >= 0 || o.style.max_width >= 0 ||
+            o.style.min_width_percent >= 0 || o.style.max_width_percent >= 0 ||
+            o.style.box_sizing_border_box || o.style.padding.top || o.style.padding.right ||
+            o.style.padding.bottom || o.style.padding.left || o.style.border_width.top ||
+            o.style.border_width.right || o.style.border_width.bottom || o.style.border_width.left ||
+            o.style.grid_template_column_count != static_cast<int>(count) ||
+            o.style.grid_template_row_count != 0 || o.style.grid_auto_row_min < 0 ||
+            o.style.justify_content != JustifyContent::Start ||
+            (o.style.align_items != AlignItems::Start && o.style.align_items != AlignItems::Stretch) ||
+            o.style.row_gap < 0 || o.style.column_gap < 0)
+          return status = Status::invalid;
+        std::int64_t occupied = static_cast<std::int64_t>(o.style.column_gap) *
+            static_cast<std::int64_t>(count - 1);
+        for (std::size_t i = 0; i < count; ++i) {
+          const auto& item = o.children[i];
+          const auto track = o.style.grid_template_column_widths[i];
+          if (!item || item->type != RenderObjectType::Block ||
+              item->style.display != Display::Block || item->style.grid_column_start != -1 ||
+              item->style.grid_row_start != -1 || item->style.grid_column_span != 1 ||
+              item->style.grid_row_span != 1 || item->style.width >= 0 ||
+              item->style.width_percent >= 0 || item->style.min_width >= 0 ||
+              item->style.max_width >= 0 || item->style.min_width_percent >= 0 ||
+              item->style.max_width_percent >= 0 || item->style.box_sizing_border_box ||
+              item->style.margin.top || item->style.margin.right || item->style.margin.bottom ||
+              item->style.margin.left || item->style.padding.top || item->style.padding.right ||
+              item->style.padding.bottom || item->style.padding.left || track <= 0)
+            return status = Status::invalid;
+          occupied += track;
+        }
+        if (occupied > o.style.width) return status = Status::invalid;
+#else
+        return status = Status::invalid;
+#endif
       } else if(o.style.display!=Display::Block) return status=Status::invalid;
       std::size_t inline_children = 0;
       for (const auto& child : o.children) {
@@ -175,8 +291,13 @@ contextual_text::Status ContextualLayoutFrame::admit(const RenderObject& root,st
     }
     for(auto i=o.children.rbegin();i!=o.children.rend();++i) {
       if(!*i)return status=Status::invalid;
+      const bool contextual_anonymous_item = o.style.display == Display::Grid ||
+          (o.style.display == Display::Flex && (*i)->node == nullptr);
       pending.push_back({i->get(),next.depth+1,
-          o.style.display==Display::Flex && o.style.flex_direction==FlexDirection::Column, shared_style});
+          o.style.display==Display::Flex && o.style.flex_direction==FlexDirection::Column, shared_style,
+          contextual_anonymous_item, false, nullptr,
+          contextual_anonymous_item ? o.node : next.grid_dom_owner,
+          contextual_anonymous_item ? o.node : next.grid_text_parent});
     }
   }
   draft=std::make_shared<contextual_text::LayoutResult::State>();
@@ -278,6 +399,250 @@ std::int64_t ContextualLayoutFrame::prepare_shared(LayoutBox& host, std::int64_t
   }
   usage.text_result_bytes += owner_bytes + table_bytes;
   return prepare_paragraph(host, source, x, y, width, true);
+}
+
+std::int64_t ContextualLayoutFrame::prepare_anonymous_text_item(LayoutBox& host,
+    const Node& grid_owner, std::int64_t x, std::int64_t y, std::int64_t width) {
+  using contextual_text::Status;
+  if (status != Status::ok) return 0;
+  for (const auto& entry : draft->paragraphs) {
+    if (entry.owner != &host) continue;
+    if (entry.content_width_q1000 != width) {
+      status = Status::invalid;
+      return 0;
+    }
+    const auto height = std::int64_t(entry.paragraph.height_q1000());
+    host.content_geometry = {x, y, width, height, false};
+    host.rect = {project_size_edge(x), project_size_edge(y),
+        project_size_extent(x, width), project_size_extent(y, height)};
+    return height;
+  }
+  if (host.node != nullptr || host.children.empty() || host.children.size() > 128) {
+    status = Status::invalid;
+    return 0;
+  }
+  std::string source_text;
+  const auto index = draft->paragraphs.size();
+  contextual_text::SharedTextOwners owners{index, {}};
+  owners.owners.reserve(host.children.size());
+  std::size_t dom_index = 0;
+  for (const auto& child : host.children) {
+    if (!child || !child->node || child->node->type != NodeType::Text ||
+        child->node->parent != &grid_owner || child->node->text.empty()) {
+      status = Status::invalid;
+      return 0;
+    }
+    while (dom_index < grid_owner.children.size() &&
+        grid_owner.children[dom_index].get() != child->node) {
+      if (!work) {
+        status = Status::limit;
+        return 0;
+      }
+      --work;
+      ++dom_index;
+    }
+  if (dom_index == grid_owner.children.size()) {
+      status = Status::invalid;
+      return 0;
+    }
+    if (!work || child->node->text.size() > work ||
+        child->node->text.size() > options.max_source_bytes - source_text.size()) {
+      status = Status::limit;
+      return 0;
+    }
+    --work;
+    work -= child->node->text.size();
+    source_text += child->node->text;
+    owners.owners.push_back({child->node, child->node->text.size()});
+    ++dom_index;
+  }
+  const auto old_capacity = draft->shared_owners.capacity();
+  draft->shared_owners.push_back(std::move(owners));
+  const auto owner_bytes = draft->shared_owners.back().owners.capacity() *
+      sizeof(contextual_text::InlineTextOwner);
+  const auto table_bytes = (draft->shared_owners.capacity() - old_capacity) *
+      sizeof(contextual_text::SharedTextOwners);
+  if (owner_bytes > options.max_text_result_bytes - usage.text_result_bytes ||
+      table_bytes > options.max_text_result_bytes - usage.text_result_bytes - owner_bytes) {
+    status = Status::limit;
+    return 0;
+  }
+  usage.text_result_bytes += owner_bytes + table_bytes;
+  const auto height = prepare_paragraph(host, source_text, x, y, width, true);
+  if (status != Status::ok) return 0;
+  host.rect = {project_size_edge(x), project_size_edge(y),
+      project_size_extent(x, width), project_size_extent(y, height)};
+  return height;
+}
+
+bool ContextualLayoutFrame::measure_flex_intrinsic_width(const LayoutBox& item,
+    const Node& flex_owner, std::int64_t& min_content, std::int64_t& max_content) {
+  using contextual_text::Status;
+  if (status != Status::ok) return false;
+  if (item.children.empty() || item.children.size() > 128) {
+    status = Status::invalid;
+    return false;
+  }
+  const bool anonymous = item.node == nullptr;
+  const Node* text_parent = anonymous ? &flex_owner : item.node;
+  if (!text_parent || (!anonymous && (item.node->type != NodeType::Element ||
+      item.node->parent != &flex_owner))) {
+    status = Status::invalid;
+    return false;
+  }
+  const auto& style = anonymous ? item.style : item.children.front()->style;
+  if (anonymous && !plain(item.style)) {
+    status = Status::invalid;
+    return false;
+  }
+  const auto size = static_cast<std::int64_t>(style.font_size) * 1000;
+  if (size <= 0 || size > INT32_MAX || style.font_family_hash != options.font_family_hash ||
+      style.font_weight != options.binding.weight()) {
+    status = Status::invalid;
+    return false;
+  }
+  std::string source;
+  std::size_t dom_index = 0;
+  for (const auto& child : item.children) {
+    if (!work) {
+      status = Status::limit;
+      return false;
+    }
+    --work;
+    if (!child || !child->node || child->node->type != NodeType::Text ||
+        !child->children.empty() || child->node->parent != text_parent ||
+        child->node->text.size() > options.max_source_bytes - source.size() ||
+        !plain(child->style) || !same_anonymous_text_style(style, child->style)) {
+      status = Status::invalid;
+      return false;
+    }
+    if (anonymous) {
+      while (dom_index < flex_owner.children.size() &&
+          flex_owner.children[dom_index].get() != child->node) {
+        if (!work) {
+          status = Status::limit;
+          return false;
+        }
+        --work;
+        ++dom_index;
+      }
+      if (dom_index == flex_owner.children.size()) {
+        status = Status::invalid;
+        return false;
+      }
+      ++dom_index;
+    }
+    source += child->node->text;
+  }
+  if (source.empty()) {
+    min_content = 0;
+    max_content = 0;
+    return true;
+  }
+  if (usage.shape_calls >= options.paragraph.shape_calls) {
+    status = Status::limit;
+    return false;
+  }
+
+  contextual_text::ParagraphOptions paragraph_options;
+  paragraph_options.size_q1000 = static_cast<std::int32_t>(size);
+  paragraph_options.width_q1000 = INT32_MAX;
+  paragraph_options.nowrap = true;
+  auto paragraph_limits = options.paragraph;
+  paragraph_limits.lines = 1;
+  paragraph_limits.shape_calls = options.paragraph.shape_calls - usage.shape_calls;
+  paragraph_limits.result_bytes = std::min(options.paragraph.result_bytes,
+      options.max_text_result_bytes);
+  contextual_text::Paragraph paragraph;
+  contextual_text::ParagraphUsage paragraph_usage;
+  status = contextual_text::layout_paragraph(options.binding, source,
+      paragraph_options, paragraph_limits, work, paragraph, &paragraph_usage);
+  usage.shape_calls += paragraph_usage.shape_calls;
+  if (status != Status::ok) return false;
+  if (paragraph.lines().size() != 1) {
+    status = Status::invalid;
+    return false;
+  }
+
+  const auto normalized = paragraph.text();
+  max_content = paragraph.lines().front().metrics.advance_x;
+  min_content = 0;
+  std::size_t begin = 0;
+  const auto measure_segment = [&](std::size_t end) {
+    if (end <= begin) return true;
+    if (usage.shape_calls >= options.paragraph.shape_calls) {
+      status = Status::limit;
+      return false;
+    }
+    std::string packet;
+    contextual_text::Metrics metrics;
+    ++usage.shape_calls;
+    status = contextual_text::prepare(options.binding, static_cast<std::int32_t>(size),
+        normalized.substr(begin, end - begin), options.paragraph.shaping, work, packet, metrics);
+    if (status != Status::ok) {
+      work = 0;
+      return false;
+    }
+    min_content = std::max<std::int64_t>(min_content, metrics.advance_x);
+    return true;
+  };
+
+  if (style.white_space_nowrap) {
+    min_content = max_content;
+  } else if (style.overflow_wrap_anywhere) {
+    shaped_packet::Limits packet_limits;
+    packet_limits.bytes = options.paragraph.shaping.packet_bytes;
+    packet_limits.source_bytes = options.paragraph.shaping.source_bytes;
+    packet_limits.clusters = options.paragraph.shaping.clusters;
+    packet_limits.glyphs = options.paragraph.shaping.glyphs;
+    shaped_packet::View shaped;
+    if (shaped_packet::decode(paragraph.lines().front().packet, packet_limits, work, shaped) !=
+        shaped_packet::Status::ok) {
+      status = Status::limit;
+      return false;
+    }
+    min_content = 0;
+    for (std::size_t index = 0; index < shaped.cluster_count(); ++index) {
+      shaped_packet::Cluster cluster;
+      if (!shaped.cluster(index, cluster) || cluster.source_end <= cluster.source_begin ||
+          cluster.source_end > normalized.size()) {
+        status = Status::invalid;
+        return false;
+      }
+      if (usage.shape_calls >= options.paragraph.shape_calls) {
+        status = Status::limit;
+        return false;
+      }
+      std::string packet;
+      contextual_text::Metrics metrics;
+      ++usage.shape_calls;
+      status = contextual_text::prepare(options.binding, static_cast<std::int32_t>(size),
+          normalized.substr(cluster.source_begin, cluster.source_end - cluster.source_begin),
+          options.paragraph.shaping, work, packet, metrics);
+      if (status != Status::ok) {
+        work = 0;
+        return false;
+      }
+      min_content = std::max<std::int64_t>(min_content, metrics.advance_x);
+    }
+  } else {
+    for (std::size_t index = 0; index < normalized.size(); ++index) {
+      if (!work) {
+        status = Status::limit;
+        return false;
+      }
+      --work;
+      const bool space_break = normalized[index] == ' ';
+      const bool hyphen_break = normalized[index] == '-' &&
+          (index + 1 == normalized.size() || normalized[index + 1] != '/');
+      if (!space_break && !hyphen_break) continue;
+      const auto end = space_break ? index : index + 1;
+      if (!measure_segment(end)) return false;
+      begin = index + 1;
+    }
+    if (!measure_segment(normalized.size())) return false;
+  }
+  return true;
 }
 
 std::int64_t ContextualLayoutFrame::prepare_paragraph(LayoutBox& box, std::string_view source,

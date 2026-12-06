@@ -25,8 +25,10 @@ void check_markers(const LayoutBox& box, bool contextual) {
 }
 
 const LayoutBox* find_box_by_id(const LayoutBox& box, const std::string& id) {
-  const auto found = box.node->attributes.find("id");
-  if (found != box.node->attributes.end() && found->second == id) return &box;
+  if (box.node) {
+    const auto found = box.node->attributes.find("id");
+    if (found != box.node->attributes.end() && found->second == id) return &box;
+  }
   for (const auto& child : box.children) {
     if (const auto* match = find_box_by_id(*child, id)) return match;
   }
@@ -437,6 +439,182 @@ void check_nowrap_flex_row(const char* fixture_root) {
         "row cross-size preserves natural text host heights");
   check_markers(*result.tree(), true);
 
+  const auto measure_intrinsic = [&](std::string_view source, std::int32_t size_q1000,
+                                     bool nowrap) {
+    contextual_text::ParagraphOptions paragraph_options;
+    paragraph_options.size_q1000 = size_q1000;
+    paragraph_options.width_q1000 = nowrap ? INT32_MAX : 0;
+    paragraph_options.nowrap = nowrap;
+    contextual_text::Paragraph paragraph;
+    std::uint64_t measure_work = budget;
+    check(contextual_text::layout_paragraph(options.binding, source, paragraph_options, {},
+              measure_work, paragraph) == Status::ok && !paragraph.lines().empty(),
+          "independent JFSP2 intrinsic reference completes");
+    std::int64_t width = 0;
+    for (const auto& line : paragraph.lines())
+      width = std::max<std::int64_t>(width, line.metrics.advance_x);
+    return width;
+  };
+  const auto first_max = measure_intrinsic("A B", 16000, true);
+  const auto first_min = measure_intrinsic("A B", 16000, false);
+  const auto second_max = measure_intrinsic("C D", 20000, true);
+  const auto second_min = measure_intrinsic("C D", 20000, false);
+  auto automatic_doc = HtmlParser().parse(
+      "<body><main id='auto'><div id='first'>A B</div><div id='second'>C D</div></main></body>");
+  StyleResolver automatic_styles(CssParser().parse(
+      "body{margin:0}main{display:flex;flex-flow:row nowrap;width:180px;column-gap:8px;"
+      "align-items:flex-start}#first{flex:0 0 auto;font-size:16px}"
+      "#second{flex:0 0 auto;font-size:20px}"));
+  auto automatic_render = RenderTreeBuilder(automatic_styles).build(*automatic_doc);
+  work = budget;
+  check(LayoutEngine(automatic_styles).layout_contextual(*automatic_render, viewport.width,
+            viewport.height, options, work, result) == Status::ok,
+        "contextual Flex measures auto-basis Core Text items");
+  const auto* automatic_first = find_box_by_id(*result.tree(), "first");
+  const auto* automatic_second = find_box_by_id(*result.tree(), "second");
+  check(automatic_first && automatic_second && automatic_first->rect.width == (first_max + 999) / 1000 &&
+        automatic_second->rect.width == (second_max + 999) / 1000 &&
+        automatic_second->rect.x == automatic_first->rect.x + automatic_first->rect.width + 8,
+        "auto flex-basis uses each shaped max-content width at its own font size");
+
+  const auto minimum_container = (first_min + second_min + 999) / 1000 + 8;
+  auto minimum_doc = HtmlParser().parse(
+      "<body><main id='minimum'><div id='first'>A B</div><div id='second'>C D</div></main></body>");
+  StyleResolver minimum_styles(CssParser().parse(
+      std::string("body{margin:0}main{display:flex;flex-flow:row nowrap;width:") +
+      std::to_string(minimum_container) + "px;column-gap:8px;align-items:flex-start}"
+      "#first{flex:0 1 auto;font-size:16px}#second{flex:0 1 auto;font-size:20px}"));
+  auto minimum_render = RenderTreeBuilder(minimum_styles).build(*minimum_doc);
+  work = budget;
+  check(LayoutEngine(minimum_styles).layout_contextual(*minimum_render, viewport.width,
+            viewport.height, options, work, result) == Status::ok,
+        "contextual Flex uses shaped min-content constraints during shrink");
+  const auto* minimum_first = find_box_by_id(*result.tree(), "first");
+  const auto* minimum_second = find_box_by_id(*result.tree(), "second");
+  check(minimum_first && minimum_second &&
+        minimum_first->rect.width == (first_min + 999) / 1000 &&
+        minimum_second->rect.width == (second_min + 999) / 1000 &&
+        minimum_second->rect.x == minimum_first->rect.x + minimum_first->rect.width + 8,
+        "automatic flex minimum clamps shrinking at the shaped min-content widths");
+
+  const auto* prior_minimum_tree = result.tree();
+  auto intrinsic_limited_options = options;
+  intrinsic_limited_options.paragraph.shape_calls = 1;
+  work = budget;
+  const auto intrinsic_limit_status = LayoutEngine(automatic_styles).layout_contextual(
+      *automatic_render, viewport.width, viewport.height, intrinsic_limited_options, work, result);
+  check(intrinsic_limit_status != Status::ok && result.tree() == prior_minimum_tree,
+        "intrinsic Flex shaping limit preserves the previously published layout");
+
+  contextual_text::ParagraphOptions anywhere_options;
+  anywhere_options.size_q1000 = 16000;
+  anywhere_options.width_q1000 = 0;
+  anywhere_options.emergency_wrap = true;
+  contextual_text::Paragraph anywhere_reference;
+  work = budget;
+  check(contextual_text::layout_paragraph(options.binding, "AAAA", anywhere_options, {},
+            work, anywhere_reference) == Status::ok && !anywhere_reference.lines().empty(),
+        "anywhere min-content reference completes");
+  std::int64_t anywhere_minimum = 0;
+  for (const auto& line : anywhere_reference.lines())
+    anywhere_minimum = std::max<std::int64_t>(anywhere_minimum, line.metrics.advance_x);
+  auto anywhere_doc = HtmlParser().parse(
+      "<body><main id='anywhere'><div id='item'>AAAA</div></main></body>");
+  StyleResolver anywhere_styles(CssParser().parse(
+      std::string("body{margin:0}main{display:flex;flex-flow:row nowrap;width:") +
+      std::to_string((anywhere_minimum + 999) / 1000) +
+      "px;align-items:flex-start}#item{flex:0 1 auto;font-size:16px;overflow-wrap:anywhere}"));
+  auto anywhere_render = RenderTreeBuilder(anywhere_styles).build(*anywhere_doc);
+  work = budget;
+  const auto anywhere_status = LayoutEngine(anywhere_styles).layout_contextual(
+      *anywhere_render, viewport.width, viewport.height, options, work, result);
+  check(anywhere_status == Status::ok,
+        "contextual Flex accepts emergency-wrap min-content measurement");
+  const auto* anywhere_item = find_box_by_id(*result.tree(), "item");
+  check(anywhere_item && anywhere_item->rect.width == (anywhere_minimum + 999) / 1000,
+        "overflow-wrap:anywhere uses shaped cluster width as the automatic Flex minimum");
+
+  auto anonymous_doc = HtmlParser().parse(
+      "<body><main id='anonymous'>A</main></body>");
+  const auto find_dom_by_id = [&](const auto& self, Node& node, const char* id) -> Node* {
+    const auto found = node.attributes.find("id");
+    if (found != node.attributes.end() && found->second == id) return &node;
+    for (auto& child : node.children) {
+      if (auto* match = self(self, *child, id)) return match;
+    }
+    return nullptr;
+  };
+  auto* anonymous_flex = find_dom_by_id(find_dom_by_id, *anonymous_doc, "anonymous");
+  check(anonymous_flex && anonymous_flex->children.size() == 1 &&
+        anonymous_flex->children.front()->type == NodeType::Text,
+        "anonymous Flex starts with one DOM text source");
+  const auto* first_anonymous_source = anonymous_flex->children.front().get();
+  auto& second_anonymous_node = anonymous_flex->insert_child(make_text(" B"), 1);
+  const auto* second_anonymous_source = &second_anonymous_node;
+  StyleResolver anonymous_styles(CssParser().parse(
+      "body{margin:0}main{display:flex;flex-flow:row nowrap;width:120px;column-gap:6px;"
+      "align-items:flex-start;color:#000000;font-size:16px;line-height:20px}"));
+  auto anonymous_render = RenderTreeBuilder(anonymous_styles).build(*anonymous_doc);
+  work = budget;
+  const auto anonymous_status = LayoutEngine(anonymous_styles).layout_contextual(
+      *anonymous_render, viewport.width, viewport.height, options, work, result);
+  if (anonymous_status != Status::ok)
+    std::cerr << "anonymous Flex status=" << static_cast<int>(anonymous_status) << '\n';
+  check(anonymous_status == Status::ok && result.paragraphs().size() == 1,
+        "nowrap contextual Flex admits a multi-source anonymous text item");
+  const auto* anonymous_row = find_box_by_id(*result.tree(), "anonymous");
+  check(anonymous_row && anonymous_row->children.size() == 1 &&
+        anonymous_row->children.front()->node == nullptr &&
+        anonymous_row->children.front()->children.size() == 2 &&
+        result.paragraphs().front().paragraph.source() == "A B" &&
+        result.text_owner(0, 0) == first_anonymous_source &&
+        result.text_owner(0, 1) == second_anonymous_source,
+        "anonymous Flex retains each original DOM text owner in source order");
+  LayerCapture anonymous_capture;
+  TextHitCaptureOptions anonymous_hit_options;
+  check(LayerTreeBuilder().build_contextual(result, anonymous_hit_options, anonymous_capture),
+        "capture anonymous Flex contextual text");
+  FrameBuffer expected_anonymous(viewport.width, viewport.height, {255, 255, 255, 255});
+  for (const auto& paragraph : result.paragraphs()) paint_paragraph(paragraph, expected_anonymous);
+  const auto anonymous_pixels = draw_capture(anonymous_capture);
+  check(same_pixels(anonymous_pixels, expected_anonymous) &&
+        !anonymous_capture.text_hit_fragments().empty(),
+        "anonymous Flex text pixels and glyph hit fragments use the contextual paragraph");
+
+  const auto* anonymous_previous = result.tree();
+  const_cast<Node*>(second_anonymous_source)->set_text(" C");
+  work = budget;
+  check(!anonymous_capture.source_is_current() &&
+        LayoutEngine(anonymous_styles).layout_contextual(*anonymous_render, viewport.width,
+            viewport.height, options, work, result) == Status::ok &&
+        result.paragraphs().front().paragraph.source() == "A C" &&
+        result.tree() != anonymous_previous,
+        "a fresh anonymous Flex layout observes mutation of a source node");
+  const auto* reordered_previous = result.tree();
+  auto moved_anonymous_source = anonymous_flex->detach_child(*second_anonymous_source);
+  anonymous_flex->insert_child(std::move(moved_anonymous_source), 0);
+  work = budget;
+  check(LayoutEngine(anonymous_styles).layout_contextual(*anonymous_render, viewport.width,
+            viewport.height, options, work, result) == Status::invalid &&
+        result.tree() == reordered_previous,
+        "stale anonymous Flex source order refuses without replacing the prior layout");
+  anonymous_render = RenderTreeBuilder(anonymous_styles).build(*anonymous_doc);
+  work = budget;
+  check(LayoutEngine(anonymous_styles).layout_contextual(*anonymous_render, viewport.width,
+            viewport.height, options, work, result) == Status::ok &&
+        result.text_owner(0, 0) == second_anonymous_source &&
+        result.text_owner(0, 1) == first_anonymous_source,
+        "a rebuilt anonymous Flex tree tracks reordered source ownership");
+  auto removed_anonymous_source = anonymous_flex->detach_child(*first_anonymous_source);
+  check(bool(removed_anonymous_source), "remove one anonymous Flex text source");
+  anonymous_render = RenderTreeBuilder(anonymous_styles).build(*anonymous_doc);
+  work = budget;
+  check(LayoutEngine(anonymous_styles).layout_contextual(*anonymous_render, viewport.width,
+            viewport.height, options, work, result) == Status::ok &&
+        result.paragraphs().front().paragraph.source() == " C" &&
+        result.text_owner(0, 0) == second_anonymous_source,
+        "rebuilt anonymous Flex layout drops the removed DOM text owner");
+
   const LayoutBox* previous = result.tree();
   auto limited_options = options;
   limited_options.paragraph.shape_calls = 1;
@@ -654,6 +832,158 @@ void check_nowrap_flex_row(const char* fixture_root) {
 #endif
 }
 
+void check_fixed_grid_anonymous_text(const char* fixture_root) {
+#if JELLYFRAME_RENDER_CORE_FLEX_GRID_ENABLED
+  Fixture fixture(fixture_root, "regular", true);
+  LayoutOptions options;
+  auto work = budget;
+  check(create_binding(fixture.as_inputs(), {}, work, options.binding) == Status::ok,
+        "anonymous Grid binding");
+  auto doc = HtmlParser().parse("<body><main id='grid'>A</main></body>");
+  const auto find_dom_grid = [&](const auto& self, Node& node) -> Node* {
+    const auto id = node.attributes.find("id");
+    if (id != node.attributes.end() && id->second == "grid") return &node;
+    for (auto& child : node.children) {
+      if (auto* match = self(self, *child)) return match;
+    }
+    return nullptr;
+  };
+  auto* grid_node = find_dom_grid(find_dom_grid, *doc);
+  check(grid_node && grid_node->children.size() == 1 &&
+        grid_node->children.front()->type == NodeType::Text,
+        "Grid DOM has its initial text source");
+  const auto* first_source = grid_node->children.front().get();
+  auto& second_source_node = grid_node->insert_child(make_text("V"), 1);
+  const auto* second_source = &second_source_node;
+  auto block_item = std::make_unique<Node>(NodeType::Element);
+  block_item->tag_name = "section";
+  block_item->append_child(make_text("B"));
+  auto& explicit_item = grid_node->append_child(std::move(block_item));
+  const auto* explicit_source = explicit_item.children.front().get();
+  auto& trailing_source_node = grid_node->append_child(make_text("C"));
+  const auto* trailing_source = &trailing_source_node;
+  StyleResolver styles(CssParser().parse(
+      "body{margin:0}main{display:grid;width:80px;grid-template-columns:20px 20px 20px;column-gap:4px;"
+      "align-items:start;color:#000000;font-size:16px;line-height:20px}"));
+  auto render = RenderTreeBuilder(styles).build(*doc);
+  LayoutResult result;
+  work = budget;
+  const auto grid_status = LayoutEngine(styles).layout_contextual(
+      *render, viewport.width, viewport.height, options, work, result);
+  check(grid_status == Status::ok && result.paragraphs().size() == 3,
+        "fixed-track Grid admits anonymous and explicit text items");
+
+  const auto* grid = find_box_by_id(*result.tree(), "grid");
+  check(grid && grid->children.size() == 3 && grid->children[0]->node == nullptr &&
+        grid->children[0]->children.size() == 2 && grid->children[1]->node == &explicit_item &&
+        grid->children[0]->rect.width == 20 && grid->children[0]->rect.x + 24 == grid->children[1]->rect.x &&
+        grid->children[1]->rect.x + 24 == grid->children[2]->rect.x && grid->rect.height == 20,
+        "anonymous and element Grid items use successive fixed tracks");
+  check(result.paragraphs().size() == 3 &&
+        result.text_owner(0, 0) == first_source && result.text_owner(0, 1) == second_source &&
+        result.text_owner(1, 0) == explicit_source && result.text_owner(2, 0) == trailing_source,
+        "Grid anonymous and element items resolve every paragraph source to its DOM text node");
+
+  TextHitCaptureOptions hit_options;
+  LayerCapture capture;
+  check(LayerTreeBuilder().build_contextual(result, hit_options, capture) &&
+        !capture.text_hit_fragments().empty() &&
+        result.text_owner(capture.text_hit_fragments().front().paragraph_index,
+                          capture.text_hit_fragments().front().owner_index) ==
+            (capture.text_hit_fragments().front().owner_index == 0 ? first_source : second_source),
+        "anonymous Grid glyph hit fragments retain their DOM text owner");
+  const auto& glyph_hit = capture.text_hit_fragments().front();
+  check(HitTester().hit_test(capture, glyph_hit.ink.x + glyph_hit.ink.width / 2,
+          glyph_hit.ink.y + glyph_hit.ink.height / 2).node == grid_node,
+        "anonymous Grid contextual hit testing targets the source element");
+  FrameBuffer expected(viewport.width, viewport.height, {255, 255, 255, 255});
+  for (const auto& paragraph : result.paragraphs()) paint_paragraph(paragraph, expected);
+  auto actual_grid = draw_capture(capture);
+  check(same_pixels(actual_grid, expected),
+        "anonymous Grid contextual pixels match the final paragraph oracle");
+
+  const auto* previous = result.tree();
+  const_cast<Node*>(second_source)->set_text("A");
+  check(!capture.source_is_current() && !result.text_owner(0, 0) &&
+        !LayerTreeBuilder().build_contextual(result, capture) && result.tree() == previous,
+        "anonymous Grid source mutation invalidates the retained owner and capture");
+  work = budget;
+  check(LayoutEngine(styles).layout_contextual(*render, viewport.width, viewport.height,
+            options, work, result) == Status::ok && result.paragraphs().size() == 3 &&
+        result.paragraphs().front().paragraph.source() == "AA",
+        "a fresh anonymous Grid layout reflects source mutation");
+
+  auto previous_grid = result.tree();
+  auto moved_source = grid_node->detach_child(*second_source);
+  grid_node->insert_child(std::move(moved_source), 0);
+  work = budget;
+  check(LayoutEngine(styles).layout_contextual(*render, viewport.width, viewport.height,
+            options, work, result) == Status::invalid && result.tree() == previous_grid,
+        "stale anonymous Grid source order refuses and preserves the previous result");
+  render = RenderTreeBuilder(styles).build(*doc);
+  work = budget;
+  const auto reordered_status = LayoutEngine(styles).layout_contextual(
+      *render, viewport.width, viewport.height, options, work, result);
+  check(reordered_status == Status::ok, "fresh reordered anonymous Grid layout succeeds");
+  check(result.paragraphs().front().paragraph.source() == "AA" &&
+        result.text_owner(0, 0) == second_source && result.text_owner(0, 1) == first_source,
+        "a fresh anonymous Grid rebuild tracks reordered DOM sources");
+
+  auto removed_source = grid_node->detach_child(*first_source);
+  check(bool(removed_source), "remove one anonymous Grid text source");
+  render = RenderTreeBuilder(styles).build(*doc);
+  work = budget;
+  check(LayoutEngine(styles).layout_contextual(*render, viewport.width, viewport.height,
+            options, work, result) == Status::ok &&
+        result.paragraphs().front().paragraph.source() == "A" &&
+        result.text_owner(0, 0) == second_source && result.text_owner(0, 1) == nullptr,
+        "a fresh anonymous Grid rebuild drops a removed source owner");
+
+  const auto* updated = result.tree();
+  auto owner_limited_options = options;
+  owner_limited_options.max_text_result_bytes = sizeof(LayoutParagraph);
+  work = budget;
+  check(LayoutEngine(styles).layout_contextual(*render, viewport.width, viewport.height,
+            owner_limited_options, work, result) == Status::limit && result.tree() == updated,
+        "anonymous Grid owner accounting refuses within the aggregate result budget");
+
+  auto mismatch_doc = HtmlParser().parse("<body><main id='grid'>A</main></body>");
+  StyleResolver mismatch_styles(CssParser().parse(
+      "body{margin:0}main{display:grid;width:80px;grid-template-columns:40px;"
+      "align-items:start;color:#000000;font-size:16px;line-height:20px}"));
+  auto mismatch_render = RenderTreeBuilder(mismatch_styles).build(*mismatch_doc);
+  const auto find_render_grid = [&](const auto& self, RenderObject& object) -> RenderObject* {
+    if (object.node) {
+      const auto found = object.node->attributes.find("id");
+      if (found != object.node->attributes.end() && found->second == "grid") return &object;
+    }
+    for (auto& child : object.children) {
+      if (auto* match = self(self, *child)) return match;
+    }
+    return nullptr;
+  };
+  auto* mismatch_grid = find_render_grid(find_render_grid, *mismatch_render);
+  check(mismatch_grid && mismatch_grid->children.size() == 1 &&
+        mismatch_grid->children.front()->children.size() == 1,
+        "Grid fixture contains one anonymous source item");
+  mismatch_grid->children.front()->children.front()->style.color = {255, 0, 0, 255};
+  work = budget;
+  check(LayoutEngine(mismatch_styles).layout_contextual(*mismatch_render, viewport.width,
+            viewport.height, options, work, result) == Status::invalid && result.tree() == updated,
+        "anonymous Grid style mismatch refuses without replacing the previous result");
+
+  auto rejected_doc = HtmlParser().parse("<body><main id='grid'>A</main></body>");
+  StyleResolver rejected_styles(CssParser().parse(
+      "body{margin:0}main{display:grid;width:80px;grid-template-columns:40px 40px;"
+      "color:#000000;font-size:16px;line-height:20px}"));
+  auto rejected_render = RenderTreeBuilder(rejected_styles).build(*rejected_doc);
+  work = budget;
+  check(LayoutEngine(rejected_styles).layout_contextual(*rejected_render, viewport.width,
+            viewport.height, options, work, result) == Status::invalid && result.tree() == updated,
+        "implicit Grid columns refuse without replacing the previous contextual result");
+#endif
+}
+
 void check_centered_flex_line_heights(const char* fixture_root) {
 #if JELLYFRAME_RENDER_CORE_FLEX_GRID_ENABLED
   Fixture fixture(fixture_root, "regular", true);
@@ -719,6 +1049,7 @@ int main(int argc, char** argv) {
     check_text_hit_capture(argv[1]);
     check_shared_inline_capture(argv[1]);
     check_nowrap_flex_row(argv[1]);
+    check_fixed_grid_anonymous_text(argv[1]);
     check_centered_flex_line_heights(argv[1]);
     Fixture fixture(argv[1], "regular", true);
     auto work = budget;
