@@ -1,4 +1,4 @@
-#include "render_core/software_renderer.h"
+#include "render_core/fractional_image_sampling.h"
 
 int main() {
     using namespace jellyframe;
@@ -31,6 +31,10 @@ int main() {
     request.object_fit = ObjectFit::Cover;
     request.object_position.x_percent = 25;
     request.image_rendering = ImageRendering::Auto;
+    FrameBuffer target(16, 16, {0, 0, 0, 0});
+    FractionalImageSamplingPlan plan;
+    if (!prepare_fractional_image_sampling(request, 5, 3, target, plan)) return 5;
     return request.rect.x == 7 && request.sampling_rect.x == 5 &&
-        request.clip.x == 8 && request.image_handle == 17 ? 0 : 5;
+        request.clip.x == 8 && request.image_handle == 17 &&
+        plan.clip.x == 8 && plan.clip.y == 5 ? 0 : 6;
 }

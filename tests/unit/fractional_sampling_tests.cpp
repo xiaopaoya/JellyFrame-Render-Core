@@ -1,5 +1,6 @@
 #include "render_core/software_renderer.h"
 #include "render_core/layer_tree.h"
+#include "render_core/fractional_image_sampling.h"
 
 #include <iostream>
 #include <limits>
@@ -288,6 +289,69 @@ void fractional_image_layer_translation() {
         }
     }
 }
+
+void fractional_image_sampling_plan() {
+    const auto read = [](int x, int y) {
+        return Color{static_cast<std::uint8_t>(x * 23), static_cast<std::uint8_t>(y * 37), 80, 255};
+    };
+    FrameBuffer target(24, 24, {0, 0, 0, 0});
+    ImagePaintFractionalRequest request{{2, 3, 9, 7}, {2, 3, 9, 7},
+        {{1, 3}, {1, 4}, {25, 3}, {25, 4}}, {0, 0, 24, 24}, 1,
+        ObjectFit::Fill, {50, 50}, ImageRendering::Pixelated};
+    FractionalImageSamplingPlan plan;
+    check(prepare_fractional_image_sampling(request, 8, 6, target, plan),
+          "prepare exact nearest sampling plan");
+    for (int y = plan.clip.y; y < plan.clip.y + plan.clip.height; ++y) {
+        for (int x = plan.clip.x; x < plan.clip.x + plan.clip.width; ++x) {
+            const int source_x = ((6 * (x - 2) + 1) * 8) / 50;
+            const int source_y = ((4 * (y - 3) + 1) * 6) / 25;
+            const Color actual = sample_fractional_image(plan, x, y, read);
+            const Color expected = read(source_x, source_y);
+            check(actual.r == expected.r && actual.g == expected.g && actual.b == expected.b,
+                  "nearest sampler matches independent rational source coordinates");
+        }
+    }
+
+    for (const auto fit : {ObjectFit::Fill, ObjectFit::Contain, ObjectFit::Cover,
+                           ObjectFit::None, ObjectFit::ScaleDown}) {
+        request.object_fit = fit;
+        request.object_position = {-50, 150};
+        check(prepare_fractional_image_sampling(request, 8, 6, target, plan),
+              "all supported object-fit modes prepare successfully");
+        auto cropped_request = request;
+        cropped_request.clip = {5, 5, 4, 3};
+        FractionalImageSamplingPlan cropped;
+        check(prepare_fractional_image_sampling(cropped_request, 8, 6, target, cropped),
+              "cropped sampling plan prepares");
+        for (int y = cropped.clip.y; y < cropped.clip.y + cropped.clip.height; ++y) {
+            for (int x = cropped.clip.x; x < cropped.clip.x + cropped.clip.width; ++x) {
+                const Color actual = sample_fractional_image(cropped, x, y, read);
+                const Color expected = sample_fractional_image(plan, x, y, read);
+                check(actual.r == expected.r && actual.g == expected.g &&
+                      actual.b == expected.b && actual.a == expected.a,
+                      "cropping never changes sample phase");
+            }
+        }
+    }
+
+    request.object_fit = ObjectFit::Fill;
+    request.image_rendering = ImageRendering::Auto;
+    check(prepare_fractional_image_sampling(request, 2, 1, target, plan),
+          "prepare smooth sample plan");
+    const auto middle = sample_fractional_image(plan, 6, 3, [](int x, int) {
+        return x == 0 ? Color{255, 0, 0, 255} : Color{0, 0, 255, 0};
+    });
+    check(middle.r == 255 && middle.g == 0 && middle.b == 0 && middle.a == 128,
+          "smooth filtering uses premultiplied alpha without transparent color bleed");
+
+    FractionalImageSamplingPlan unchanged;
+    unchanged.clip = {91, 92, 93, 94};
+    auto invalid = request;
+    invalid.sampling.x.denominator = 0;
+    check(!prepare_fractional_image_sampling(invalid, 8, 6, target, unchanged) &&
+          unchanged.clip.x == 91 && unchanged.clip.height == 94,
+          "invalid sampling refuses atomically");
+}
 }
 
 int fractional_sampling_tests_main() {
@@ -296,6 +360,7 @@ int fractional_sampling_tests_main() {
         pixel_bounds();
         fractional_image_painter_dispatch();
         fractional_image_layer_translation();
+        fractional_image_sampling_plan();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

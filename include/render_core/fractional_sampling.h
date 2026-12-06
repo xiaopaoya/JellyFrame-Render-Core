@@ -7,8 +7,6 @@
 #include <string>
 #include <string_view>
 
-#define JELLYFRAME_RENDER_CORE_FRACTIONAL_SAMPLING_API_VERSION 1
-
 namespace jellyframe {
 
 struct SamplingFraction {
