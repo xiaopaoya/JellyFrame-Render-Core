@@ -1,4 +1,5 @@
 #include "intrinsic_source_query.h"
+#include "intrinsic_source_query_common.h"
 #include "shared_inline.h"
 
 #include "core_text_measure.h"
@@ -16,6 +17,11 @@
 
 namespace jellyframe::detail {
 namespace {
+using intrinsic_source_query_common::has_authored_size;
+using intrinsic_source_query_common::has_valid_size_sentinels;
+using intrinsic_source_query_common::replaced_or_native;
+using intrinsic_source_query_common::transform_ascii;
+using intrinsic_source_query_common::zero_edges;
 
 constexpr char kSoftBreak = '\x1e';
 constexpr char kHardBreak = '\x1f';
@@ -25,38 +31,6 @@ constexpr std::size_t kHardMaxSourceBytes = 65536;
 constexpr std::size_t kHardMaxMeasurements = 4096;
 constexpr std::size_t kHardMaxWork = 1024U * 1024U;
 constexpr std::size_t kHardMaxScratchBytes = 65536;
-
-bool zero_edges(const EdgeSizes& edges) {
-    return edges.top == 0 && edges.right == 0 && edges.bottom == 0 && edges.left == 0;
-}
-
-bool has_authored_size(const Style& style) {
-    if (style.width >= 0 || style.height >= 0 || style.min_width >= 0 ||
-        style.min_height >= 0 || style.max_width >= 0 || style.max_height >= 0 ||
-        style.width_percent >= 0 || style.height_percent >= 0 ||
-        style.min_width_percent >= 0 || style.min_height_percent >= 0 ||
-        style.max_width_percent >= 0 || style.max_height_percent >= 0) return true;
-    for (SizeProperty property : {SizeProperty::Width, SizeProperty::Height,
-             SizeProperty::MinWidth, SizeProperty::MinHeight,
-             SizeProperty::MaxWidth, SizeProperty::MaxHeight}) {
-        SizeKind kind = SizeKind::Pixels;
-        std::int64_t value = 0;
-        std::int64_t percentage = 0;
-        if (style.computed_sizes.read_typed(property, kind, value, percentage)) return true;
-    }
-    return false;
-}
-
-bool has_valid_size_sentinels(const Style& style) {
-    for (int value : {style.width, style.height, style.min_width, style.min_height,
-                      style.max_width, style.max_height, style.width_percent,
-                      style.height_percent, style.min_width_percent,
-                      style.min_height_percent, style.max_width_percent,
-                      style.max_height_percent}) {
-        if (value < -1) return false;
-    }
-    return true;
-}
 
 bool has_only_cyclic_width_sizes(const Style& style) {
     constexpr SizeProperty horizontal[] = {
@@ -118,14 +92,6 @@ bool supported_text_transform(TextTransform transform) {
         transform == TextTransform::Lowercase;
 }
 
-unsigned char transform_ascii(unsigned char ch, TextTransform transform) {
-    if (transform == TextTransform::Uppercase && ch >= 'a' && ch <= 'z')
-        return static_cast<unsigned char>(ch - 'a' + 'A');
-    if (transform == TextTransform::Lowercase && ch >= 'A' && ch <= 'Z')
-        return static_cast<unsigned char>(ch - 'A' + 'a');
-    return ch;
-}
-
 bool neutral_inline_style(const Style& style, bool allow_cyclic_width_percent = false) {
     return has_valid_size_sentinels(style) && zero_edges(style.margin) &&
         zero_edges(style.padding) &&
@@ -138,14 +104,6 @@ bool neutral_inline_style(const Style& style, bool allow_cyclic_width_percent = 
         style.position_type == PositionType::Static &&
         style.text_indent == 0 && style.list_style_type == ListStyleType::None &&
         !style.white_space_nowrap && style.letter_spacing == 0;
-}
-
-bool replaced_or_native(const Node& node) {
-    const auto& tag = node.tag_name;
-    return tag == "input" || tag == "button" || tag == "select" || tag == "textarea" ||
-        tag == "img" || tag == "picture" || tag == "video" || tag == "audio" ||
-        tag == "canvas" || tag == "object" || tag == "embed" || tag == "iframe" ||
-        tag == "hr";
 }
 
 class SourceWidthQuery {
