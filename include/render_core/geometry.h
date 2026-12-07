@@ -344,6 +344,9 @@ public:
     std::uint32_t trace_owner_token = 0;
     std::string text;
     DisplayCommandTransform transform;
+    // Integer anchor used by an optional fractional image/gradient sample
+    // packet in `text`. Empty preserves the command's legacy rect geometry.
+    Rect sampling_rect;
 
 private:
     union Paint {
@@ -425,8 +428,42 @@ inline int prepared_text_baseline_y(const DisplayCommand& command) {
     return command.text_paint().baseline_y;
 }
 
-// Translate bounds together with the explicit prepared-text origin.
+namespace detail {
+
+inline bool has_fractional_sampling_payload(const DisplayCommand& command) noexcept {
+    if (command.text.empty()) return false;
+    const auto type = command.type();
+    return type == DisplayCommandType::Image || type == DisplayCommandType::LinearGradient ||
+        type == DisplayCommandType::ConicGradient || type == DisplayCommandType::RadialGradient;
+}
+
+inline bool translate_rect_checked(Rect source, std::int64_t dx, std::int64_t dy,
+                                   Rect& output) noexcept {
+    constexpr auto minimum = std::int64_t{std::numeric_limits<int>::min()};
+    constexpr auto maximum = std::int64_t{std::numeric_limits<int>::max()};
+    if (source.width < 0 || source.height < 0 ||
+        (dx > 0 && source.x > maximum - dx) || (dx < 0 && source.x < minimum - dx) ||
+        (dy > 0 && source.y > maximum - dy) || (dy < 0 && source.y < minimum - dy)) return false;
+    const auto x = static_cast<std::int64_t>(source.x) + dx;
+    const auto y = static_cast<std::int64_t>(source.y) + dy;
+    if (x + source.width > maximum || y + source.height > maximum) return false;
+    output = {static_cast<int>(x), static_cast<int>(y), source.width, source.height};
+    return true;
+}
+
+} // namespace detail
+
+// Keep the sampling anchor and the prepared-text origin in the same coordinate
+// space as the command. An unrepresentable fractional translation is atomic.
 inline bool translate_display_command(DisplayCommand& command, int dx, int dy) {
+    if (detail::has_fractional_sampling_payload(command)) {
+        Rect rect, sampling_rect;
+        if (!detail::translate_rect_checked(command.rect, dx, dy, rect) ||
+            !detail::translate_rect_checked(command.sampling_rect, dx, dy, sampling_rect)) return false;
+        command.rect = rect;
+        command.sampling_rect = sampling_rect;
+        return true;
+    }
     command.rect.x = safe_add(command.rect.x, dx);
     command.rect.y = safe_add(command.rect.y, dy);
     if (command.type() == DisplayCommandType::PreparedText) {
@@ -447,6 +484,9 @@ inline bool display_commands_equal(const DisplayCommand& a, const DisplayCommand
     if (a.type() != b.type() || rect(a.rect) != rect(b.rect) || color(a.color) != color(b.color) ||
         color(a.color2) != color(b.color2) || a.text != b.text ||
         a.trace_owner_token != b.trace_owner_token || transform(a.transform) != transform(b.transform)) return false;
+    if (detail::has_fractional_sampling_payload(a) && rect(a.sampling_rect) != rect(b.sampling_rect)) {
+        return false;
+    }
     switch (a.type()) {
     case DisplayCommandType::Text:
     case DisplayCommandType::PreparedText: {

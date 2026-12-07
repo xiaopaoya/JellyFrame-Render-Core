@@ -11,6 +11,7 @@
 #include "background_image_geometry.h"
 #include "background_gradient_geometry.h"
 #include "background_repeat_geometry.h"
+#include "fractional_background_image_geometry.h"
 #include "generated_flex_grid_text.h"
 #include "prepared_text_internal.h"
 #if JELLYFRAME_RENDER_CORE_CONTEXTUAL_LAYOUT_ENABLED
@@ -1336,9 +1337,13 @@ void translate_display_commands(DisplayList& display_list, std::size_t begin, in
     if (dx == 0 && dy == 0) {
         return;
     }
+    std::size_t next = begin;
     for (std::size_t index = begin; index < display_list.size(); ++index) {
-        translate_display_command(display_list[index], dx, dy);
+        if (!translate_display_command(display_list[index], dx, dy)) continue;
+        if (next != index) display_list[next] = std::move(display_list[index]);
+        ++next;
     }
+    display_list.resize(next);
 }
 
 #if JELLYFRAME_RENDER_CORE_ADVANCED_FORMS_ENABLED
@@ -1493,6 +1498,74 @@ void paint_background_image(const LayoutBox& box, const BackgroundImageStyleValu
         auto status = background_areas_status == detail::BackgroundBoxAreasStatus::Ready && intrinsic_state_valid
             ? detail::plan_background_image_tiles(repeat_request, plan)
             : detail::BackgroundRepeatStatus::InvalidGeometry;
+        if ((status == detail::BackgroundRepeatStatus::FractionalGeometry ||
+             status == detail::BackgroundRepeatStatus::Ready) &&
+            background_areas_status == detail::BackgroundBoxAreasStatus::Ready &&
+            intrinsic_state_valid) {
+            detail::FractionalBackgroundImagePlan fractional_plan;
+            const auto fractional_status = detail::plan_fractional_background_image(
+                geometry_request, repeat_request.repeat_x, repeat_request.repeat_y,
+                repeat_request.max_tiles, fractional_plan);
+            if (fractional_status == detail::FractionalBackgroundImageStatus::Empty) return;
+            if (fractional_status == detail::FractionalBackgroundImageStatus::Ready) {
+                bool same_as_integer_plan = status == detail::BackgroundRepeatStatus::Ready &&
+                    fractional_plan.count == plan.count;
+                for (std::size_t i = 0; same_as_integer_plan && i < plan.count; ++i) {
+                    const Rect exact = fractional_plan.tiles[i].sampling_rect;
+                    const Rect integral = plan.tiles[i];
+                    same_as_integer_plan = fractional_plan.tiles[i].packet.empty() &&
+                        exact.x == integral.x && exact.y == integral.y &&
+                        exact.width == integral.width && exact.height == integral.height;
+                }
+                if (!same_as_integer_plan) {
+                    std::array<BackgroundPaintClip, detail::kMaximumFractionalBackgroundTiles> clips{};
+                    for (std::size_t i = 0; i < fractional_plan.count; ++i) {
+                        if (!detail::make_background_paint_clip(
+                                background_areas.painting_area,
+                                background_areas.painting_area, clips[i])) {
+                            status = detail::BackgroundRepeatStatus::CoordinateOverflow;
+                            break;
+                        }
+                    }
+                    if (status == detail::BackgroundRepeatStatus::FractionalGeometry ||
+                        status == detail::BackgroundRepeatStatus::Ready) {
+                        if (strict_status && fractional_plan.count > available) {
+                            *strict_status = LayerTreeBuildStatus::CommandLimit;
+                            return;
+                        }
+                        const auto image_begin = display_list.size();
+                        try {
+                            display_list.reserve(image_begin + fractional_plan.count);
+                            for (std::size_t i = 0; i < fractional_plan.count; ++i) {
+                                const auto& tile = fractional_plan.tiles[i];
+                                const bool requires_fractional_sampling = !tile.packet.empty();
+                                const Rect destination = requires_fractional_sampling
+                                    ? background_areas.painting_area : tile.sampling_rect;
+                                push_image(display_list, destination, background_resource.image_handle,
+                                    ObjectFit::Fill, {}, box.style.image_rendering,
+                                    background_areas.painting_radius,
+                                    background_areas.painting_radius_y);
+                                auto& command = display_list.back();
+                                if (requires_fractional_sampling) {
+                                    command.sampling_rect = tile.sampling_rect;
+                                    command.text = tile.packet;
+                                }
+                                command.image_paint().background_paint_clip = clips[i];
+                            }
+                            return;
+                        } catch (const std::bad_alloc&) {
+                            if (strict_status) throw;
+                            display_list.resize(image_begin);
+                            status = detail::BackgroundRepeatStatus::TileLimit;
+                        }
+                    }
+                }
+            } else if (status == detail::BackgroundRepeatStatus::FractionalGeometry) {
+                status = fractional_status == detail::FractionalBackgroundImageStatus::Limit
+                    ? detail::BackgroundRepeatStatus::TileLimit
+                    : detail::BackgroundRepeatStatus::InvalidGeometry;
+            }
+        }
         // Validate every compact clip before publishing any member of this layer.
         for (std::size_t i = 0; status == detail::BackgroundRepeatStatus::Ready && i < plan.count; ++i) {
             BackgroundPaintClip clip;
@@ -1903,7 +1976,7 @@ void append_flattened_command(DisplayList& output,
         return;
     }
     DisplayCommand flattened = command;
-    translate_display_command(flattened, translate_x, translate_y);
+    if (!translate_display_command(flattened, translate_x, translate_y)) return;
     const bool has_affine_transform = !identity_transform(transform);
     // A frame clip is applied in destination space by the value-frame
     // Frame clips are consumed in destination space. A v4 source-clip index

@@ -14,7 +14,7 @@ static_assert(sizeof(BasicPaint) == 28, "Basic payload size contract with radius
 static_assert(sizeof(TextPaint) == 36, "Text payload size contract with radius axes");
 static_assert(sizeof(ImagePaint) == 36, "Image payload size contract with radius axes");
 #if defined(_WIN64) && defined(_MSC_VER) && !defined(_DEBUG)
-static_assert(sizeof(DisplayCommand) == 136, "Windows x64 release command size contract with radius axes");
+static_assert(sizeof(DisplayCommand) == 152, "Windows x64 release command size contract with sampling anchor");
 #endif
 
 int main() {

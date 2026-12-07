@@ -11,7 +11,7 @@ static_assert(!JELLYFRAME_RENDER_CORE_TEXT_SHAPING_ENABLED);
 #include <render_core/contextual_text_paragraph.h>
 #include <render_core/software_renderer.h>
 #if defined(_WIN64) && defined(_MSC_VER) && !defined(_DEBUG)
-static_assert(sizeof(jellyframe::DisplayCommand) == 136,
+static_assert(sizeof(jellyframe::DisplayCommand) == 152,
               "contextual display support must preserve DisplayCommand ABI");
 #endif
 static_assert(std::is_copy_constructible<jellyframe::ContextualTextDisplayCommand>::value,

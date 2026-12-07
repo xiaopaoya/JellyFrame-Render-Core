@@ -234,7 +234,8 @@ class RenderCoreSourceArchiveTests(unittest.TestCase):
             )
             self.assertEqual(minimal_profile["profileId"],
                              "render-core-minimal-no-forms-advanced")
-            self.assertEqual(minimal_profile["features"], ["core.document", "core.paint"])
+            self.assertEqual(minimal_profile["features"], [
+                "paint.fractional-image-sampling", "core.document", "core.paint"])
             minimal_manifest = json.loads(
                 (minimal_build / "generated" /
                  "jellyframe_render_core_source_manifest.json").read_text(encoding="utf-8")

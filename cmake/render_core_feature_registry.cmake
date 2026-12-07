@@ -54,6 +54,7 @@ endfunction()
 
 function(jellyframe_render_core_enabled_features output)
     set(_jellyframe_render_core_enabled_features)
+    list(APPEND _jellyframe_render_core_enabled_features "paint.fractional-image-sampling")
     foreach(_jellyframe_render_core_feature IN LISTS JELLYFRAME_RENDER_CORE_FEATURE_IDS)
         jellyframe_render_core_feature_metadata("${_jellyframe_render_core_feature}" OPTION _jellyframe_render_core_option)
         if(_jellyframe_render_core_option STREQUAL "")
