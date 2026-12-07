@@ -19,8 +19,16 @@ foreach(index RANGE ${last_feature})
     string(JSON feature GET "${installed_profile}" features ${index})
     list(APPEND installed_features "${feature}")
 endforeach()
+set(fractional_sampling_feature_count 0)
+foreach(feature IN LISTS installed_features)
+    if(feature STREQUAL "paint.fractional-image-sampling")
+        math(EXPR fractional_sampling_feature_count
+            "${fractional_sampling_feature_count} + 1")
+    endif()
+endforeach()
 if(NOT engine_abi STREQUAL "12" OR NOT package_version STREQUAL "0.15.0" OR
-   NOT "paint.fractional-image-sampling" IN_LIST installed_features)
+   NOT "paint.fractional-image-sampling" IN_LIST installed_features OR
+   NOT fractional_sampling_feature_count EQUAL 1)
     message(FATAL_ERROR "Installed profile omits the ABI12 fractional-image contract")
 endif()
 
