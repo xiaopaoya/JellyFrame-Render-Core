@@ -609,3 +609,62 @@ resized `round` image tiles. Integral-size controls match both engines. The
 current parity evidence remains scoped to native-size pixelated PNG fixtures,
 and gradients plus WS147 target admission remain unqualified.
 
+## Current migration checkpoint (2026-12-08)
+
+The December 6 baseline above has been superseded by the verified mainline
+state. Render Core master is `5ec59168` and the signed v0.15.0 / ABI12 release
+is published. Runtime master is `d89bd417` and locks Core 0.15.0 / ABI12 at
+source identity `d2ed5ae353050f968dfddb0b8d579a6dceeea9e72177799e9827a3a140500ba8`.
+The ABI12 sampler and LayerTree repeat planner, Runtime v14 transport, BMP
+fractional painter, 5 MiB WS147 install profile and Core feature registry are
+integrated through Runtime #166–#170 and Core #132–#133, #143–#145. Their
+required PR and post-merge CI checks passed.
+
+Runtime #173 adds an installed-package CI consumer for the production BMP
+adapter and v14 fractional `background-repeat: round` Worker path. The exact
+Core 0.15.0 package was installed locally, the consumer built, and its focused
+CTest passed 1/1 before the CI addition. PR CI passed and #173 merged as
+`1a9f644d`; its post-merge master CI is the remaining automation check for this
+slice.
+
+The prepared 5 MiB WS147 image and signed fractional-BMP app have verified
+identities, capacity and trust metadata. Physical acceptance remains open.
+The configured COM19 provider query returned `transport-unavailable`, so the
+candidate has not been installed or observed on the board. When the endpoint
+is available, verify the image and app identities, ABI12/v14 selection, tile
+phase, clipping and navigation. Do not treat a successful install or lifecycle
+launch as visual acceptance.
+
+The browser parity report remains scoped to pixelated native-size PNG fixtures.
+Fractional `space` and fractionally resized `round` differ from Chrome and
+Firefox at tile boundaries, and the browsers differ from each other in some
+cases. Integral-size controls match. No sampler change has been accepted from
+the cross-engine comparisons. Fractional gradients remain an explicitly
+deferred scope because the current parser does not admit explicit gradient
+tile dimensions and packet-bearing gradient commands are refused.
+
+The remaining source-migration inventory is narrower than the historical
+branch diff:
+
+- Broader Core-owned text and Flex/Grid owner topologies remain candidates
+  beyond the merged bounded nowrap Flex-row, fixed-track Grid and anonymous
+  text slices. The experiment's explicit-item Core Text Grid path depends on a
+  wider Core Text frame, intrinsic-source sequence adapter and shared-owner
+  publication architecture that are absent from current master. It is not a
+  safe isolated cherry-pick. Any port needs a fresh dependency design and
+  topology-specific mutation, ownership, refusal and retained-paint proofs.
+- The HTML-dimension matcher cannot distinguish an HTML-derived ratio from an
+  equal authored CSS `aspect-ratio` value. Do not use numeric equality as
+  provenance. A future implementation requires explicit source provenance.
+- The experimental Core Text layer-admission path belongs to an older prepared
+  text architecture. Audit current `build_strict` callers and define current
+  root-boundary budget behavior before considering an implementation.
+- Generated `::before` and `::after` list-item marker semantics remain a
+  separate feature package. The existing bounded block-flow counters are
+  integrated and are not an open counter-migration item.
+
+Font-resource regeneration/tooling and transparent-border background-repeat
+regression work are covered by current mainline. Historical experiment logs do
+not provide current package or board evidence unless their exact source,
+profile and image identities match the current consumer under review.
+
