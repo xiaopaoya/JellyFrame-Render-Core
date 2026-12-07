@@ -57,6 +57,29 @@ float mix_float(float from, float to, float t) {
     return from + (to - from) * t;
 }
 
+float sample_cubic_bezier(float x1, float y1, float x2, float y2, float progress) {
+    const auto bezier = [](float t, float first, float second) {
+        const float inverse = 1.0F - t;
+        return 3.0F * inverse * inverse * t * first +
+            3.0F * inverse * t * t * second + t * t * t;
+    };
+    const auto derivative = [](float t, float first, float second) {
+        const float inverse = 1.0F - t;
+        return 3.0F * inverse * inverse * first +
+            6.0F * inverse * t * (second - first) +
+            3.0F * t * t * (1.0F - second);
+    };
+
+    float parameter = progress;
+    for (int iteration = 0; iteration < 4; ++iteration) {
+        const float slope = derivative(parameter, x1, x2);
+        if (std::abs(slope) < 0.001F) break;
+        parameter = std::max(0.0F, std::min(1.0F,
+            parameter - (bezier(parameter, x1, x2) - progress) / slope));
+    }
+    return std::max(-2.0F, std::min(2.0F, bezier(parameter, y1, y2)));
+}
+
 float apply_timing(AnimationTimingFunction timing, std::uint64_t cubic_bezier, float progress) {
     progress = std::max(0.0F, std::min(1.0F, progress));
     switch (timing) {
@@ -71,9 +94,7 @@ float apply_timing(AnimationTimingFunction timing, std::uint64_t cubic_bezier, f
             ? 2.0F * progress * progress
             : 1.0F - std::pow(-2.0F * progress + 2.0F, 2.0F) * 0.5F;
     case AnimationTimingFunction::Ease:
-        return progress < 0.5F
-            ? 2.0F * progress * progress
-            : 1.0F - std::pow(-2.0F * progress + 2.0F, 2.0F) * 0.5F;
+        return sample_cubic_bezier(0.25F, 0.1F, 0.25F, 1.0F, progress);
     case AnimationTimingFunction::CubicBezier: {
         const auto unpack = [&](int shift) {
             return static_cast<float>(static_cast<std::int16_t>((cubic_bezier >> shift) & 0xFFFFU)) / 8192.0F;
@@ -82,23 +103,7 @@ float apply_timing(AnimationTimingFunction timing, std::uint64_t cubic_bezier, f
         const float y1 = unpack(16);
         const float x2 = unpack(32);
         const float y2 = unpack(48);
-        const auto bezier = [](float t, float p1, float p2) {
-            const float inverse = 1.0F - t;
-            return 3.0F * inverse * inverse * t * p1 + 3.0F * inverse * t * t * p2 + t * t * t;
-        };
-        const auto derivative = [](float t, float p1, float p2) {
-            const float inverse = 1.0F - t;
-            return 3.0F * inverse * inverse * p1 + 6.0F * inverse * t * (p2 - p1) + 3.0F * t * t * (1.0F - p2);
-        };
-        float t = progress;
-        for (int iteration = 0; iteration < 4; ++iteration) {
-            const float slope = derivative(t, x1, x2);
-            if (std::abs(slope) < 0.001F) {
-                break;
-            }
-            t = std::max(0.0F, std::min(1.0F, t - (bezier(t, x1, x2) - progress) / slope));
-        }
-        return std::max(-2.0F, std::min(2.0F, bezier(t, y1, y2)));
+        return sample_cubic_bezier(x1, y1, x2, y2, progress);
     }
     }
     return progress;
