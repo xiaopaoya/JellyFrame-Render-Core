@@ -18,6 +18,14 @@ struct ComputedSizeData {
     ComputedSizeData() = default;
     ComputedSizeData(const ComputedSizeData& other) : slots(other.slots), mask(other.mask) {}
 };
+namespace {
+ComputedSizeData* unique_data(const ComputedSizeData* data) noexcept {
+    if (!data || data->references.load(std::memory_order_acquire) != 1) return nullptr;
+    // Every owner originates from make_unique<ComputedSizeData>. A reference
+    // count of one proves there are no other readers while this owner mutates.
+    return const_cast<ComputedSizeData*>(data);
+}
+}
 std::size_t ComputedSizeStorage::retained_payload_bytes() const noexcept {
     return data_ ? sizeof(ComputedSizeData) : 0;
 }
@@ -61,6 +69,11 @@ bool ComputedSizeStorage::set(SizeProperty property, SizeKind kind, double value
     std::int64_t old_percentage_units = 0;
     if (get(property, old_kind, old_units, old_percentage_units) && old_kind == kind &&
         old_units == units && old_percentage_units == 0) return true;
+    if (auto* unique = unique_data(data_)) {
+        unique->slots[index] = {units, 0, kind};
+        unique->mask |= static_cast<std::uint16_t>(1U << index);
+        return true;
+    }
     auto next = data_ ? std::make_unique<ComputedSizeData>(*data_) : std::make_unique<ComputedSizeData>();
     next->slots[index] = {units, 0, kind};
     next->mask |= static_cast<std::uint16_t>(1U << index);
@@ -91,6 +104,12 @@ bool ComputedSizeStorage::set_length_percentage(
     if (get(property, old_kind, old_units, old_percentage_units) &&
         old_kind == SizeKind::LengthPercentage && old_units == length_units &&
         old_percentage_units == percentage_units) return true;
+    if (auto* unique = unique_data(data_)) {
+        unique->slots[index] = {length_units, static_cast<std::int32_t>(percentage_units),
+                                SizeKind::LengthPercentage};
+        unique->mask |= static_cast<std::uint16_t>(1U << index);
+        return true;
+    }
     auto next = data_ ? std::make_unique<ComputedSizeData>(*data_) : std::make_unique<ComputedSizeData>();
     next->slots[index] = {length_units, static_cast<std::int32_t>(percentage_units), SizeKind::LengthPercentage};
     next->mask |= static_cast<std::uint16_t>(1U << index);
@@ -103,6 +122,11 @@ void ComputedSizeStorage::clear(SizeProperty property) {
     if (index >= 11 || !data_ || !(data_->mask & (1U << index))) return;
     const auto mask = static_cast<std::uint16_t>(data_->mask & ~(1U << index));
     if (!mask) { reset(); return; }
+    if (auto* unique = unique_data(data_)) {
+        unique->mask = mask;
+        unique->slots[index] = {};
+        return;
+    }
     auto next = std::make_unique<ComputedSizeData>(*data_);
     next->mask = mask;
     next->slots[index] = {};
