@@ -369,16 +369,20 @@ unqualified.
 Replayed the exact `space.html` / `space.css` fixture in Firefox 161.0.1 via a
 loopback HTTP server. At device scale factor 1, the browser/Core image comparison
 has 30 differing pixels at x columns 34, 44 and 54, across rows 27–36. Chrome
-158 on the same fixture differs at 20 pixels on two different tile-edge columns.
-The per-engine Firefox result is in
+158 on the same fixture differs at 20 pixels at x columns 28 and 54. The
+per-engine Firefox result is in
 `E:/Temp/fractional-sampling-browser-20261207/chrome158-10/space-firefox-comparison.json`.
 
-The existing integer-center sample bounds omit fractional edge coverage. The
-two browser results place their edge differences differently, so matching the
-Chrome-only columns would not establish cross-engine behavior. No sampler
-change is made from this fixture alone. The `space` compatibility gate now
-requires a stated browser reference/edge-coverage contract and more than one
-engine's evidence before any raster change is accepted.
+The mismatch patterns have different causes in this fixture. Chrome adds one
+blended boundary column at each of x=28 and x=54. Firefox instead shifts the
+middle repeated segment's hard color boundaries from x=34/44/54 to x=35/45/55,
+while the outer repeated segments remain aligned. This shows both edge coverage
+and resampling phase differences across engines. A single anti-alias adjustment
+would not address the Firefox shift, and changing tile geometry to match that
+shift could break Blink. No sampler change is made from this fixture alone. The
+`space` compatibility gate now requires a defined browser reference, separate
+coverage and phase cases, and more than one engine's evidence before raster
+changes are accepted.
 
 ### Round resampling and zero-area positioning (2026-12-07)
 
@@ -542,5 +546,7 @@ updates unique payloads in place while retaining replacement-based copy-on-
 write for shared styles. A regression disables allocation and covers pixel,
 percentage, mixed-unit writes, and partial clear. The full Core Release CTest
 suite passed 42/42 locally. PR #137 merged as `8a128640`, and its post-merge
-master CI passed.
+master CI passed. Core PR #139 then removed the internal `const_cast` from the
+unique-owner path by making the private payload pointer mutable. It merged as
+`3415089c`, and the master CI passed.
 
