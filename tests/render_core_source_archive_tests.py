@@ -106,6 +106,50 @@ class RenderCoreSourceArchiveTests(unittest.TestCase):
         command.extend(definitions)
         run(command, cwd=self.source_root)
 
+    def assert_feature_registry_matches_profile(self, build_dir: Path) -> None:
+        registry_path = self.source_root / "cmake" / "render_core_feature_registry.csv"
+        profile_path = build_dir / "generated" / "jellyframe_render_core_profile.json"
+        cache_path = build_dir / "CMakeCache.txt"
+
+        cache_values = {}
+        for line in cache_path.read_text(encoding="utf-8").splitlines():
+            match = re.fullmatch(r"([^:#]+):[^=]+=([^=]*)", line)
+            if match:
+                cache_values[match.group(1)] = match.group(2)
+
+        expected_features = []
+        feature_dependencies = {}
+        for line_number, raw_line in enumerate(
+            registry_path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("|")
+            self.assertEqual(len(fields), 5, f"malformed registry row {line_number}")
+            feature, dependencies, option, _, order = fields
+            self.assertTrue(order.isdigit(), f"non-numeric registry order for {feature}")
+            self.assertNotIn(feature, feature_dependencies, f"duplicate registry id {feature}")
+            feature_dependencies[feature] = (
+                set() if dependencies == "-" else set(dependencies.split(","))
+            )
+            if option == "-" or cache_values.get(option) in {"1", "ON", "TRUE", "YES"}:
+                expected_features.append(feature)
+
+        for feature, dependencies in feature_dependencies.items():
+            self.assertLessEqual(dependencies, feature_dependencies.keys(),
+                                 f"unregistered dependency for {feature}")
+
+        profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        self.assertEqual(profile["features"], expected_features)
+        self.assertEqual(
+            feature_dependencies["paint.fractional-image-sampling"], {"core.paint"}
+        )
+        self.assertIn(
+            "src/fractional_image_sampling.cpp",
+            profile["sourceFamilies"]["core.paint"],
+        )
+
     def test_archive_is_stable_across_text_line_endings(self) -> None:
         source_packager = packager_path(self.source_root)
         packager = load_packager(source_packager)
@@ -222,6 +266,7 @@ class RenderCoreSourceArchiveTests(unittest.TestCase):
                 )
             )
             self.assertTrue(source_manifest["files"])
+            self.assert_feature_registry_matches_profile(core_build)
             for entry in source_manifest["files"]:
                 self.assertIn(f"{root_name}/{entry['path']}", members)
 
@@ -235,7 +280,8 @@ class RenderCoreSourceArchiveTests(unittest.TestCase):
             self.assertEqual(minimal_profile["profileId"],
                              "render-core-minimal-no-forms-advanced")
             self.assertEqual(minimal_profile["features"], [
-                "paint.fractional-image-sampling", "core.document", "core.paint"])
+                "core.document", "core.paint", "paint.fractional-image-sampling"])
+            self.assert_feature_registry_matches_profile(minimal_build)
             minimal_manifest = json.loads(
                 (minimal_build / "generated" /
                  "jellyframe_render_core_source_manifest.json").read_text(encoding="utf-8")
