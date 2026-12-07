@@ -103,6 +103,37 @@ void cubic_bezier_timing_is_sampled_for_composited_transition() {
           "front-loaded cubic-bezier curve differs from linear interpolation");
 }
 
+void ease_timing_uses_the_css_ease_curve() {
+    CssParser parser;
+    StyleResolver resolver(parser.parse(
+        ".ease { opacity: 1; transition: opacity 100ms ease; }"
+        ".ease-in-out { opacity: 1; transition: opacity 100ms ease-in-out; }"));
+
+    const auto sample = [&](const char* class_name, std::uint64_t timestamp) {
+        auto element = make_element("div");
+        element->attributes["class"] = class_name;
+        const Style to = resolver.resolve(*element);
+        Style from = to;
+        from.opacity = 0.0F;
+        AnimationTimeline timeline;
+        check(timeline.start_transitions(*element, from, to, 0), "timed transition starts");
+        std::vector<StyleOverride> overrides;
+        check(timeline.sample(timestamp, overrides) && overrides.size() == 1 &&
+              overrides[0].has_opacity, "timed transition produces opacity");
+        return overrides[0].opacity;
+    };
+
+    const float ease_quarter = sample("ease", 25);
+    const float ease_in_out_quarter = sample("ease-in-out", 25);
+    check(ease_quarter > 0.3F && ease_quarter < 0.5F && ease_in_out_quarter < 0.2F,
+          "CSS ease starts faster than ease-in-out");
+    const float ease_midpoint = sample("ease", 50);
+    check(ease_midpoint > 0.78F && ease_midpoint < 0.83F,
+          "CSS ease uses cubic-bezier(0.25, 0.1, 0.25, 1)");
+    check(sample("ease", 100) == 1.0F && sample("ease-in-out", 100) == 1.0F,
+          "both timing functions reach the terminal value");
+}
+
 void css_keyframes_animation_subset_is_parsed() {
     CssParser parser;
     Stylesheet stylesheet = parser.parse(
@@ -454,6 +485,7 @@ int main() {
     try {
         css_transition_and_transform_subset_is_parsed();
         cubic_bezier_timing_is_sampled_for_composited_transition();
+        ease_timing_uses_the_css_ease_curve();
         css_keyframes_animation_subset_is_parsed();
         animation_and_transition_entries_stay_bounded();
         animation_timeline_samples_paint_only_properties();
