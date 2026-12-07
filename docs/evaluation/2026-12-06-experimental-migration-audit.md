@@ -384,6 +384,16 @@ shift could break Blink. No sampler change is made from this fixture alone. The
 coverage and phase cases, and more than one engine's evidence before raster
 changes are accepted.
 
+Added `image-rendering:auto` controls using the same fixture. Chrome's
+browser/Core difference grows from 20 to 120 pixels and spans x columns
+17/18, 27/28, 34, 44/45, 54/55, 70/71 and 80, including filtered transition
+pixels. Firefox remains at 30 differences on x=34/44/54 with the same hard
+one-pixel phase shift as the pixelated case. The Core center row also includes
+one filtered transition at x=44. This confirms that Firefox's segment shift is
+not limited to the pixelated setting, while Chrome's auto-filter differences
+add a separate sampling/filtering component. The captures and comparison data
+are in `E:/Temp/fractional-sampling-browser-20261207/chrome158-10/space-auto-*`.
+
 ### Round resampling and zero-area positioning (2026-12-07)
 
 Additional round controls at 0%, 25%, 33%, 50% and 75% position show that the
