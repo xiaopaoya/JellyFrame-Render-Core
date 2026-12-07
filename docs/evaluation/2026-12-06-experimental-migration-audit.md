@@ -541,5 +541,6 @@ reproducible. A unique precision owner previously copied its approximately
 updates unique payloads in place while retaining replacement-based copy-on-
 write for shared styles. A regression disables allocation and covers pixel,
 percentage, mixed-unit writes, and partial clear. The full Core Release CTest
-suite passed 42/42 locally. PR #137 CI is pending.
+suite passed 42/42 locally. PR #137 merged as `8a128640`, and its post-merge
+master CI passed.
 
