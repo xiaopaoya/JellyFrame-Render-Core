@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.15.0 / ABI12
+
+ABI12 changes the public `DisplayCommand` layout. Rebuild Core consumers against
+the 0.15.0 package before using the fractional image sampling contract.
+
+- Add rational fractional image sampling with independent sampling anchors,
+  checked nearest/bilinear sampling, object-fit/object-position resolution,
+  and premultiplied-alpha filtering.
+- Add bounded fractional background-image repeat planning for repeat, space,
+  and round modes, preserving the sample phase through LayerTree and software
+  raster replay.
+- Advertise the bounded painter as `paint.fractional-image-sampling`, provided
+  by `core.paint` in generated feature profiles.
+- Record the cross-engine pixel boundary: native-size pixelated images and
+  integral-size repeat controls match the tested Chrome and Firefox captures.
+  Fractional space edges, resized round tiles, and filtered sampling remain
+  engine-dependent and outside the parity claim.
+
 ## 0.14.0 / ABI11
 
 - Shape uniformly styled text across DOM text nodes and neutral inline spans
