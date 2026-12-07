@@ -612,8 +612,8 @@ and gradients plus WS147 target admission remain unqualified.
 ## Current migration checkpoint (2026-12-08)
 
 The December 6 baseline above has been superseded by the verified mainline
-state. Render Core master is `5ec59168` and the signed v0.15.0 / ABI12 release
-is published. Runtime master is `d89bd417` and locks Core 0.15.0 / ABI12 at
+state. Render Core master is `4ab96fb1` and the signed v0.15.0 / ABI12 release
+is published. Runtime master is `1a9f644d` and locks Core 0.15.0 / ABI12 at
 source identity `d2ed5ae353050f968dfddb0b8d579a6dceeea9e72177799e9827a3a140500ba8`.
 The ABI12 sampler and LayerTree repeat planner, Runtime v14 transport, BMP
 fractional painter, 5 MiB WS147 install profile and Core feature registry are
@@ -624,8 +624,8 @@ Runtime #173 adds an installed-package CI consumer for the production BMP
 adapter and v14 fractional `background-repeat: round` Worker path. The exact
 Core 0.15.0 package was installed locally, the consumer built, and its focused
 CTest passed 1/1 before the CI addition. PR CI passed and #173 merged as
-`1a9f644d`; its post-merge master CI is the remaining automation check for this
-slice.
+`1a9f644d`; the post-merge master CI passed. Core #146 refreshed this audit and
+merged as `4ab96fb1` after all seven PR checks passed.
 
 The prepared 5 MiB WS147 image and signed fractional-BMP app have verified
 identities, capacity and trust metadata. Physical acceptance remains open.
@@ -667,4 +667,53 @@ Font-resource regeneration/tooling and transparent-border background-repeat
 regression work are covered by current mainline. Historical experiment logs do
 not provide current package or board evidence unless their exact source,
 profile and image identities match the current consumer under review.
+
+## Next source-migration work package
+
+The highest-value remaining source candidate in the inspected experiment is
+Core-owned explicit-item Grid intrinsic text compatibility. Treat it as a new
+current-mainline implementation, not as a file transplant. The historical
+Grid checkpoint depends on a wider Core Text frame, source-sequence intrinsic
+queries, shared query/work/capacity budgets, paragraph ownership proofs and
+transactional snapshot publication. Current master has ordinary intrinsic
+source queries and the contextual anonymous Grid/Flex path, but not this
+compatibility sequence adapter or its CoreTextFrame publication contract.
+
+Keep the first product slice limited to explicit element Grid items whose
+computed display is Block. Leave anonymous Grid items, nested/inline Grid,
+Flex/table admission, controls, multi-owner preserved production and fractional
+outer constraints to separate decisions. The old candidate admitted some
+nested Grid/Flex display values despite documenting a narrower block-only
+scope, so new admission code must reject those topologies explicitly.
+
+Parallel preparation can proceed without conflicting source ownership:
+
+1. **Contract and dependency map.** Trace current Grid sizing call sites,
+   `IntrinsicSourceQueryFrame`, Core TextSystem readiness and catalog revision,
+   existing compatibility fallback, and the exact nested-block case that
+   requires a source-sequence query. Deliver a current-mainline data-flow map
+   before changing admission behavior.
+2. **Frozen Grid fixtures.** Build a fresh browser/reference and independent
+   glyph-resource oracle for explicit block Grid items, nested-block fallback,
+   positive/negative tracking and next-column placement. Include inline/atomic
+   and fractional outer-constraint refusal controls.
+3. **Ownership and budget review.** Map Grid item membership to source owners,
+   layout-root/document generation and retained-paint snapshots. Define atomic
+   behavior for stale topology, catalog changes, query/byte/work/capacity
+   exhaustion and allocation failure.
+4. **Implementation and tests.** After the first three artifacts agree, add a
+   bounded Core-side compatibility query and integrate it only at current Grid
+   sizing call sites. Test source mutation, item reorder/removal, style mismatch,
+   fallback, refusal-preserves-prior-result and retained-pixel repair in full,
+   cropped and Flex/Grid-off profiles. Then install the exact candidate Core
+   package and run Runtime full/cropped/off package consumers without changing
+   worker wire formats unless a public packet change is proven necessary.
+
+The HTML-dimension matcher remains a separate correctness prerequisite for any
+CoreText admission depending on the origin of `aspect-ratio`. Computed ratio
+equality cannot distinguish an HTML hint from authored
+`aspect-ratio: auto <same-ratio>`. If that admission is needed in the Grid
+slice, add explicit computed-style provenance, clear it when CSS wins or
+inheritance resolves, include it in style comparison, and test inline and
+stylesheet author overrides before relying on it.
 
