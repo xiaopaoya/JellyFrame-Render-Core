@@ -19,11 +19,11 @@ struct ComputedSizeData {
     ComputedSizeData(const ComputedSizeData& other) : slots(other.slots), mask(other.mask) {}
 };
 namespace {
-ComputedSizeData* unique_data(const ComputedSizeData* data) noexcept {
+ComputedSizeData* unique_data(ComputedSizeData* data) noexcept {
     if (!data || data->references.load(std::memory_order_acquire) != 1) return nullptr;
-    // Every owner originates from make_unique<ComputedSizeData>. A reference
-    // count of one proves there are no other readers while this owner mutates.
-    return const_cast<ComputedSizeData*>(data);
+    // A reference count of one proves there are no other readers while this
+    // owner mutates its otherwise shared payload.
+    return data;
 }
 }
 std::size_t ComputedSizeStorage::retained_payload_bytes() const noexcept {

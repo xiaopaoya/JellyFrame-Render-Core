@@ -38,6 +38,6 @@ public:
     bool empty() const noexcept { return data_ == nullptr; }
     bool equals(const ComputedSizeStorage&) const noexcept;
 private:
-    const ComputedSizeData* data_ = nullptr;
+    ComputedSizeData* data_ = nullptr;
 };
 } // namespace jellyframe::detail
