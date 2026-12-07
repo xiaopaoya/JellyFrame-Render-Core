@@ -83,8 +83,37 @@ void signed_inset_storage_contract() {
     std::cout << "computed payload allocation=" << payload_bytes << " bytes; owner=" << sizeof(ComputedSizeStorage) << '\n';
 }
 
+void unique_precision_owner_mutates_without_allocation() {
+    ComputedSizeStorage storage;
+    check(storage.set(SizeProperty::Width, SizeKind::Pixels, 12.25),
+          "unique owner starts with a fractional pixel value");
+    const auto owner_allocations = allocations;
+
+    fail_allocation = true;
+    bool succeeded = true;
+    try {
+        succeeded = storage.set(SizeProperty::Height, SizeKind::Percent, 37.5) &&
+            storage.set_length_percentage(SizeProperty::InsetTop, 1.25, 25.0);
+        storage.clear(SizeProperty::Width);
+    } catch (const std::bad_alloc&) {
+        succeeded = false;
+    }
+    fail_allocation = false;
+
+    check(succeeded && allocations == owner_allocations,
+          "unique-owner set, mixed set and partial clear do not allocate");
+    check(storage.empty() == false && units(storage, SizeProperty::Height, SizeKind::Percent) == 37500,
+          "unique-owner mutation retains the updated percentage slot");
+    SizeKind kind;
+    std::int64_t length = 0, percentage = 0;
+    check(storage.read_typed(SizeProperty::InsetTop, kind, length, percentage) &&
+          kind == SizeKind::LengthPercentage && length == 1250 && percentage == 25000,
+          "unique-owner mutation retains mixed source units");
+}
+
 int main() {
     try {
+        unique_precision_owner_mutates_without_allocation();
         Style style;
         const auto initial = allocations;
         for (unsigned i=0; i<10000; ++i) check(apply_computed_size(style,SizeProperty::Width,SizeKind::Pixels,12),"integer accepted");
@@ -110,22 +139,25 @@ int main() {
         SizeKind kind; std::int64_t value;
         check(!style.computed_sizes.get(SizeProperty::Height,kind,value),"copy mutation leaves original unchanged");
         fail_allocation = true;
-        bool failed = false;
-        try { apply_computed_size(copy,SizeProperty::Width,SizeKind::Pixels,15.125); }
-        catch (const std::bad_alloc&) { failed = true; }
+        bool succeeded = false;
+        try { succeeded = apply_computed_size(copy,SizeProperty::Width,SizeKind::Pixels,15.125); }
+        catch (const std::bad_alloc&) { succeeded = false; }
         fail_allocation = false;
-        check(failed && copy.width==12 && units(copy.computed_sizes,SizeProperty::Width,SizeKind::Pixels)==12250,
-              "allocation failure preserves scalar and retained values");
+        check(succeeded && copy.width==15 &&
+              units(copy.computed_sizes,SizeProperty::Width,SizeKind::Pixels)==15125,
+              "a unique precision owner updates in place without allocation");
         fail_allocation = true;
-        failed = false;
-        try { apply_computed_size(copy,SizeProperty::Width,SizeKind::Pixels,20); }
-        catch (const std::bad_alloc&) { failed = true; }
+        succeeded = false;
+        try { succeeded = apply_computed_size(copy,SizeProperty::Width,SizeKind::Pixels,20); }
+        catch (const std::bad_alloc&) { succeeded = false; }
         fail_allocation = false;
-        check(failed && copy.width==12 && units(copy.computed_sizes,SizeProperty::Height,SizeKind::Percent)==37500,
-              "partial clear allocation failure is atomic");
+        check(succeeded && copy.width==20 && copy.computed_sizes.get(SizeProperty::Width,kind,value)==false &&
+              units(copy.computed_sizes,SizeProperty::Height,SizeKind::Percent)==37500,
+              "unique-owner partial clear needs no allocation and preserves other slots");
         for (double invalid : {-1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(),2147483648.0}) {
             check(!apply_computed_size(copy,SizeProperty::Width,SizeKind::Pixels,invalid),"invalid sizes refuse");
-            check(copy.width==12 && units(copy.computed_sizes,SizeProperty::Width,SizeKind::Pixels)==12250,"refusal preserves value");
+            check(copy.width==20 && copy.computed_sizes.get(SizeProperty::Width,kind,value)==false,
+                  "refusal preserves scalar and empty precision slot");
         }
         check(!copy.computed_sizes.set(static_cast<SizeProperty>(99),SizeKind::Pixels,1.5),"invalid index refuses");
         check(!copy.computed_sizes.set(SizeProperty::FlexBasis,SizeKind::Percent,1.5),"unsupported flex percent slot refuses");
@@ -169,7 +201,7 @@ int main() {
               "mixed publisher refuses non-dimension properties");
         auto mixed_copy = mixed;
         fail_allocation = true;
-        failed = false;
+        bool failed = false;
         try { apply_computed_length_percentage(mixed_copy,SizeProperty::Height,10,0); }
         catch (const std::bad_alloc&) { failed = true; }
         fail_allocation = false;
@@ -183,8 +215,7 @@ int main() {
         auto moved = std::move(copy.computed_sizes);
         check(copy.computed_sizes.empty() && units(moved,SizeProperty::Height,SizeKind::Percent)==37500,"move transfers owner");
         ComputedSizeStorage independent;
-        check(independent.set(SizeProperty::Width,SizeKind::Pixels,12.25) &&
-              independent.set(SizeProperty::Height,SizeKind::Percent,37.5) && independent.equals(moved),
+        check(independent.set(SizeProperty::Height,SizeKind::Percent,37.5) && independent.equals(moved),
               "logical equality does not depend on owner identity");
         auto node = make_element("div");
         node->set_attribute("style","width:12.25px;height:37.5%;min-width:4.125px;max-height:91.75px");

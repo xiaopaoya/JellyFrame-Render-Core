@@ -9,9 +9,10 @@ enum class SizeProperty : std::uint8_t {
 };
 enum class SizeKind : std::uint8_t { Pixels, Percent, LengthPercentage };
 struct ComputedSizeData;
-// One-word shared immutable owner. Fractional values and unresolved mixed units
-// occupy slots so copies remain cheap and preserve source-unit provenance.
-// Copying does not allocate; mutations publish a replacement only on success.
+// One-word shared owner. Fractional values and unresolved mixed units occupy
+// slots so copies remain cheap and preserve source-unit provenance. Copying does
+// not allocate. Mutations update a unique payload in place and publish a
+// replacement when the payload is shared.
 class ComputedSizeStorage {
 public:
     ComputedSizeStorage() noexcept = default;
