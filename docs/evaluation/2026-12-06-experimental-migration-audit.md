@@ -394,6 +394,18 @@ normative engine's tie behavior for fractional boundaries, so no sampler change
 is accepted from these cases alone. The next browser gate separates fractional
 boundary coverage from filtered sampling and exercises both across engines.
 
+### `round` integral-size controls (2026-12-07)
+
+Added 60px and 80px painting widths, which cause `round` to use three or four
+20px tiles respectively. With `image-rendering:pixelated`, both widths match
+Core exactly in Chrome 158 and Firefox 161. The 73px width instead produces
+18.25px tiles and differs at 45 Chrome pixels and 109 Firefox pixels. This
+shows the pixelated `round` mismatch is tied to fractionally resized tiles in
+this fixture, not the integral-sized `round` command path. Auto-filtering still
+differs at integral sizes (60/30 Chrome/Firefox pixels at 60px, 80/40 at 80px),
+which is a separate image filter behavior. Captures and per-engine results are
+under `E:/Temp/fractional-sampling-browser-20261207/round-integer-tile-controls/`.
+
 ### Round resampling and zero-area positioning (2026-12-07)
 
 Additional round controls at 0%, 25%, 33%, 50% and 75% position show that the
