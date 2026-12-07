@@ -591,7 +591,14 @@ agreement in full and cropped source-archive consumers. The standalone archive
 regression passes 3/3. Fresh ABI12 Core Release builds pass CTest 46/46 full and
 45/45 cropped. A Runtime-mainline source-override configure passes the new
 registry/profile test and its cross-repository link-map regression 2/2. PR #144
-is open with CI still running.
+merged as `a416b987` after all seven CI checks passed. The post-merge Core
+source hash remains `d2ed5ae353050f968dfddb8b0d579a6dceeea9e72177799e9827a3a140500ba8`.
+
+Runtime master still locks the published Core 0.14.0 / ABI11 archive. Core
+0.15.0 / ABI12 has not yet been released, so the exact package lock and Runtime
+CI artifact pins remain at 0.14.0 until the 0.15.0 source archive, checksum,
+signed tag and release asset are prepared and verified. The current branch adds
+the missing 0.15.0 / ABI12 changelog entry before packaging.
 
 This metadata correction does not change the Core ABI or Runtime frame wire
 format. It changes Core's deterministic source identity, so Runtime's exact
