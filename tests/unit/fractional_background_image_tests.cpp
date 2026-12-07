@@ -71,8 +71,45 @@ void repeat_space_and_round_use_rational_periods() {
     check(jellyframe::decode_fractional_sampling(rounded.tiles[0].packet, rounded_sampling) &&
           rounded_sampling.width.numerator == 20 && rounded_sampling.width.denominator == 3 &&
           rounded_sampling.height.numerator == 40 && rounded_sampling.height.denominator == 9 &&
-          rounded.tiles[0].sampling_rect.y == 3,
-          "round repeat preserves exact tile ratio and the qualified position phase");
+          rounded.tiles[0].sampling_rect.y == 2,
+          "round repeat positions its aspect-ratio-scaled image after sizing");
+}
+
+void round_auto_axis_position_uses_the_resolved_aspect_ratio() {
+    BackgroundImageGeometryRequest request;
+    request.positioning_area = {8, 8, 73, 81};
+    request.painting_area = request.positioning_area;
+    request.intrinsic_size_known = true;
+    request.intrinsic_width = 20;
+    request.intrinsic_height = 80;
+    request.size_mode = BackgroundImageSizeMode::Intrinsic;
+    request.position_x_percent_q1000 = 33000;
+    request.position_y_percent_q1000 = 50000;
+
+    const auto result = plan(request, BackgroundAxisRepeat::Round,
+                             BackgroundAxisRepeat::NoRepeat);
+    check(result.count == 5, "round width fits four fractional tiles with positioned edge tiles");
+    FractionalSampling sampling;
+    check(jellyframe::decode_fractional_sampling(result.tiles[0].packet, sampling) &&
+          sampling.width.numerator == 73 && sampling.width.denominator == 4 &&
+          sampling.height.numerator == 73 && sampling.height.denominator == 1 &&
+          result.tiles[0].sampling_rect.y == 12,
+          "auto height and percentage position use the rounded width's aspect ratio");
+
+    request.positioning_area = {8, 8, 81, 73};
+    request.painting_area = request.positioning_area;
+    request.intrinsic_width = 80;
+    request.intrinsic_height = 20;
+    request.position_x_percent_q1000 = 50000;
+    request.position_y_percent_q1000 = 33000;
+
+    const auto vertical_round = plan(request, BackgroundAxisRepeat::NoRepeat,
+                                     BackgroundAxisRepeat::Round);
+    check(jellyframe::decode_fractional_sampling(vertical_round.tiles[0].packet, sampling) &&
+          sampling.width.numerator == 73 && sampling.width.denominator == 1 &&
+          sampling.height.numerator == 73 && sampling.height.denominator == 4 &&
+          vertical_round.tiles[0].sampling_rect.x == 12,
+          "auto width and percentage position use the rounded height's aspect ratio");
 }
 
 void image_fit_and_limits_are_atomic() {
@@ -105,6 +142,7 @@ int main() {
     try {
         fractional_position_preserves_the_authored_phase();
         repeat_space_and_round_use_rational_periods();
+        round_auto_axis_position_uses_the_resolved_aspect_ratio();
         image_fit_and_limits_are_atomic();
         std::cout << "Fractional background image geometry tests passed\n";
         return 0;

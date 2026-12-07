@@ -135,20 +135,20 @@ FractionalBackgroundImageStatus plan_fractional_background_image(
         if (status == BackgroundRepeatGeometryResult::Empty) return Status::Empty;
         if (status != BackgroundRepeatGeometryResult::Ready) return Status::Limit;
     }
-    const auto x = positioned_origin(request.positioning_area.x, request.positioning_area.width,
-                                    width, request.position_x_percent_q1000);
-    const auto y = positioned_origin(request.positioning_area.y, request.positioning_area.height,
-                                    height, request.position_y_percent_q1000);
-    if (!valid_rational(x) || !valid_rational(y)) return Status::Limit;
-
-    // In the current experimental parity slice, object-position is resolved
-    // against the rounded-axis tile before the opposite auto axis is restored.
+    // Rounding one axis changes the automatic dimension on the other axis.
+    // Resolve percentage positioning only after that aspect-ratio adjustment.
     if (request.size_mode == BackgroundImageSizeMode::Intrinsic && round_x != round_y) {
         const auto status = round_x
             ? background_repeat_scale_auto_axis(width, initial_width, initial_height, height)
             : background_repeat_scale_auto_axis(height, initial_height, initial_width, width);
         if (status != BackgroundRepeatGeometryResult::Ready) return Status::Limit;
     }
+
+    const auto x = positioned_origin(request.positioning_area.x, request.positioning_area.width,
+                                    width, request.position_x_percent_q1000);
+    const auto y = positioned_origin(request.positioning_area.y, request.positioning_area.height,
+                                    height, request.position_y_percent_q1000);
+    if (!valid_rational(x) || !valid_rational(y)) return Status::Limit;
 
     BackgroundRepeatAxisPlan x_plan, y_plan;
     const auto x_status = plan_background_repeat_axis({
