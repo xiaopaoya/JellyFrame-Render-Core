@@ -367,32 +367,44 @@ unqualified.
 ### Fractional `space` cross-engine check (2026-12-07)
 
 Replayed the exact `space.html` / `space.css` fixture in Firefox 161.0.1 via a
-loopback HTTP server. At device scale factor 1, the browser/Core image comparison
-has 30 differing pixels at x columns 34, 44 and 54, across rows 27–36. Chrome
-158 on the same fixture differs at 20 pixels at x columns 28 and 54. The
-per-engine Firefox result is in
-`E:/Temp/fractional-sampling-browser-20261207/chrome158-10/space-firefox-comparison.json`.
+loopback HTTP server. At device scale factor 1, the browser/Core comparison has
+30 differing pixels at x columns 34, 44 and 54. Chrome 158 on the same 73px
+fixture has 20 differing pixels at x=28 and x=54. Chrome adds blended boundary
+columns, while Firefox places the middle segment's hard boundaries one pixel
+later than Core. Captures are in
+`E:/Temp/fractional-sampling-browser-20261207/chrome158-10/`.
 
-The mismatch patterns have different causes in this fixture. Chrome adds one
-blended boundary column at each of x=28 and x=54. Firefox instead shifts the
-middle repeated segment's hard color boundaries from x=34/44/54 to x=35/45/55,
-while the outer repeated segments remain aligned. This shows both edge coverage
-and resampling phase differences across engines. A single anti-alias adjustment
-would not address the Firefox shift, and changing tile geometry to match that
-shift could break Blink. No sampler change is made from this fixture alone. The
-`space` compatibility gate now requires a defined browser reference, separate
-coverage and phase cases, and more than one engine's evidence before raster
-changes are accepted.
+`image-rendering:auto` increases Chrome's difference to 120 pixels over filter
+transition columns. Firefox remains at 30 differences on the same three
+boundaries. The Core center row also shows a filtered transition pixel at
+x=44. The auto-filter comparison data are in
+`E:/Temp/fractional-sampling-browser-20261207/chrome158-10/space-auto-*`.
 
-Added `image-rendering:auto` controls using the same fixture. Chrome's
-browser/Core difference grows from 20 to 120 pixels and spans x columns
-17/18, 27/28, 34, 44/45, 54/55, 70/71 and 80, including filtered transition
-pixels. Firefox remains at 30 differences on x=34/44/54 with the same hard
-one-pixel phase shift as the pixelated case. The Core center row also includes
-one filtered transition at x=44. This confirms that Firefox's segment shift is
-not limited to the pixelated setting, while Chrome's auto-filter differences
-add a separate sampling/filtering component. The captures and comparison data
-are in `E:/Temp/fractional-sampling-browser-20261207/chrome158-10/space-auto-*`.
+Added 72px and 74px positioning-area controls around the 73px fixture. With a
+20px natural image, the 72px and 74px areas produce integer gaps of 6px and 7px.
+Both browsers match Core at every pixel for pixelated and auto rendering at
+these integer-gap widths. Only the 73px half-pixel-gap case differs. The exact
+per-engine results are in
+`E:/Temp/fractional-sampling-browser-20261207/space-edge-tie-controls/comparison.json`.
+
+This control set narrows the incompatibility to fractional placement or pixel
+coverage at half-pixel repeat intervals. It shows that integral `space` tiling
+is pixel-exact across Chrome and Firefox in this fixture. It does not choose a
+normative engine's tie behavior for fractional boundaries, so no sampler change
+is accepted from these cases alone. The next browser gate separates fractional
+boundary coverage from filtered sampling and exercises both across engines.
+
+### `round` integral-size controls (2026-12-07)
+
+Added 60px and 80px painting widths, which cause `round` to use three or four
+20px tiles respectively. With `image-rendering:pixelated`, both widths match
+Core exactly in Chrome 158 and Firefox 161. The 73px width instead produces
+18.25px tiles and differs at 45 Chrome pixels and 109 Firefox pixels. This
+shows the pixelated `round` mismatch is tied to fractionally resized tiles in
+this fixture, not the integral-sized `round` command path. Auto-filtering still
+differs at integral sizes (60/30 Chrome/Firefox pixels at 60px, 80/40 at 80px),
+which is a separate image filter behavior. Captures and per-engine results are
+under `E:/Temp/fractional-sampling-browser-20261207/round-integer-tile-controls/`.
 
 ### Round resampling and zero-area positioning (2026-12-07)
 
