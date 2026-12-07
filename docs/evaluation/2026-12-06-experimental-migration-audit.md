@@ -572,3 +572,33 @@ master CI passed. Core PR #139 then removed the internal `const_cast` from the
 unique-owner path by making the private payload pointer mutable. It merged as
 `3415089c`, and the master CI passed.
 
+## ABI12 fractional-sampling provider profile consistency (2026-12-07)
+
+Core PR #133 (`6efdf535`) and Runtime PR #165 (`789c5c73`) have both merged.
+Core now owns the bounded fractional image sampler and rational LayerTree
+background-image planning, while Runtime canonical frame v14 transports the
+owned sampling packet and independent sampling anchor. Runtime uses strict
+layer-budget admission and immutable image-resource snapshots on the v14 path.
+
+The merged Core profile emitted `paint.fractional-image-sampling` from a
+hard-coded CMake append, while Runtime's cross-repository link-map check
+validates profile IDs against the provider's `render_core_feature_registry.csv`.
+That left the Core-generated capability absent from its declarative registry
+and meant provider-registry validation could reject an otherwise valid profile.
+Core follow-up PR #144 registers the capability as provided by mandatory
+`core.paint`, removes the hard-coded append, and checks registry/profile
+agreement in full and cropped source-archive consumers. The standalone archive
+regression passes 3/3. Fresh ABI12 Core Release builds pass CTest 46/46 full and
+45/45 cropped. A Runtime-mainline source-override configure passes the new
+registry/profile test and its cross-repository link-map regression 2/2. PR #144
+is open with CI still running.
+
+This metadata correction does not change the Core ABI or Runtime frame wire
+format. It changes Core's deterministic source identity, so Runtime's exact
+Core source lock must be refreshed against the final merged Core tree. PR #165
+is already merged and does not need to be reopened. Fractional sampling still
+has unresolved Chrome/Firefox pixel differences for fractional `space` and
+resized `round` image tiles. Integral-size controls match both engines. The
+current parity evidence remains scoped to native-size pixelated PNG fixtures,
+and gradients plus WS147 target admission remain unqualified.
+
