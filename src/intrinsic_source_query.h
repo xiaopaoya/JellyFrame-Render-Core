@@ -81,8 +81,9 @@ struct IntrinsicSourceQueryUsage {
 // The ordinary horizontal block path admits ASCII inline text and U+00A0.
 // Overflow-wrap:anywhere adds per-scalar min-content breaks in this profile.
 // ASCII uppercase/lowercase transforms are applied before measurement. Non-ASCII
-// simple CJK ideographs are also admitted with per-codepoint opportunities;
-// mixed scripts, Han segment breaks, punctuation and combining sequences still refuse.
+// simple CJK ideographs are also admitted with per-codepoint opportunities. A
+// mixed ASCII-alphanumeric/Han subset admits boundaries around those ideographs;
+// punctuation in mixed runs, Han segment breaks and combining sequences still refuse.
 // Same-axis width/min/max percentages on neutral non-replaced Block descendants
 // use explicit cyclic intrinsic-contribution semantics. Other basis modes are
 // represented but refused until a consumer defines them.

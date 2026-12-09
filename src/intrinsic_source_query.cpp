@@ -118,6 +118,16 @@ bool supported_text_transform(TextTransform transform) {
         transform == TextTransform::Lowercase;
 }
 
+bool ascii_alphanumeric(unsigned char ch) {
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+        (ch >= '0' && ch <= '9');
+}
+
+bool mixed_script_ideograph(std::uint32_t codepoint) {
+    return (codepoint >= 0x3400U && codepoint <= 0x4dbfU) ||
+        (codepoint >= 0x4e00U && codepoint <= 0x9fffU);
+}
+
 unsigned char transform_ascii(unsigned char ch, TextTransform transform) {
     if (transform == TextTransform::Uppercase && ch >= 'a' && ch <= 'z')
         return static_cast<unsigned char>(ch - 'a' + 'A');
@@ -227,7 +237,7 @@ public:
     }
 
 private:
-    enum class SourceMode : std::uint8_t { None, Ascii, Han };
+    enum class SourceMode : std::uint8_t { None, Ascii, Han, Mixed };
 
     struct Frame {
         const LayoutBox* box = nullptr;
@@ -324,14 +334,29 @@ private:
             }
             const bool nonbreaking_space = codepoint == 0xa0U;
             if (codepoint > 0x7fU && !nonbreaking_space) {
-                if (!is_cjk_codepoint(codepoint) || source_mode_ == SourceMode::Ascii ||
-                    saw_segment_break_ ||
+                if (!is_cjk_codepoint(codepoint) || saw_segment_break_ ||
                     root_.style.text_transform != TextTransform::None) {
                     status_ = IntrinsicSourceStatus::Unsupported;
                     return false;
                 }
-                source_mode_ = SourceMode::Han;
-                if (han_line_has_content_ && !append_byte(kSoftBreak)) return false;
+                if (source_mode_ == SourceMode::Mixed && !mixed_script_ideograph(codepoint)) {
+                    status_ = IntrinsicSourceStatus::Unsupported;
+                    return false;
+                }
+                if (source_mode_ == SourceMode::None) source_mode_ = SourceMode::Han;
+                else if (source_mode_ == SourceMode::Ascii) {
+                    if (!mixed_ascii_safe_ || !mixed_script_ideograph(codepoint)) {
+                        status_ = IntrinsicSourceStatus::Unsupported;
+                        return false;
+                    }
+                    source_mode_ = SourceMode::Mixed;
+                }
+                if (source_mode_ == SourceMode::Han)
+                    mixed_han_safe_ = mixed_han_safe_ && mixed_script_ideograph(codepoint);
+                if ((source_mode_ == SourceMode::Han && han_line_has_content_) ||
+                    last_scalar_was_alphanumeric_ || last_scalar_was_han_) {
+                    if (!append_byte(kSoftBreak)) return false;
+                }
                 if (!emit_pending_space()) return false;
                 needs_measurement_ = true;
                 for (std::size_t i = begin; i < position; ++i) {
@@ -339,6 +364,8 @@ private:
                 }
                 line_has_content_ = true;
                 han_line_has_content_ = true;
+                last_scalar_was_han_ = true;
+                last_scalar_was_alphanumeric_ = false;
                 continue;
             }
             unsigned char ch = static_cast<unsigned char>(codepoint);
@@ -359,23 +386,30 @@ private:
                 if (!flush_pending_question_break(false)) return false;
                 if (!flush_pending_hyphen_break(true)) return false;
                 pending_space_ = line_has_content_;
+                last_scalar_was_han_ = false;
+                last_scalar_was_alphanumeric_ = false;
                 continue;
             }
-            if (source_mode_ == SourceMode::Han) {
-                status_ = IntrinsicSourceStatus::Unsupported;
-                return false;
+            const bool alphanumeric = ascii_alphanumeric(ch);
+            if (source_mode_ == SourceMode::Han || source_mode_ == SourceMode::Mixed) {
+                if (!alphanumeric || (source_mode_ == SourceMode::Han && !mixed_han_safe_)) {
+                    status_ = IntrinsicSourceStatus::Unsupported;
+                    return false;
+                }
+                if (last_scalar_was_han_ && line_has_content_ &&
+                    !root_.style.overflow_wrap_anywhere && !append_byte(kSoftBreak)) return false;
+                source_mode_ = SourceMode::Mixed;
+            } else {
+                source_mode_ = SourceMode::Ascii;
+                if (!alphanumeric) mixed_ascii_safe_ = false;
             }
-            source_mode_ = SourceMode::Ascii;
             if (root_.style.overflow_wrap_anywhere) {
                 if (!flush_pending_question_break(false)) return false;
                 pending_hyphen_break_ = false;
                 if (!emit_pending_space()) return false;
                 if (line_has_content_ && !append_byte(kSoftBreak)) return false;
             } else {
-                const bool ascii_alphanumeric =
-                    (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-                    (ch >= '0' && ch <= '9');
-                if (!flush_pending_question_break(ascii_alphanumeric) ||
+                if (!flush_pending_question_break(alphanumeric) ||
                     !flush_pending_hyphen_break(ch != '/') || !emit_pending_space()) return false;
                 pending_question_break_ = ch == '?';
                 pending_hyphen_break_ = ch == '-';
@@ -387,6 +421,8 @@ private:
                 return false;
             }
             line_has_content_ = true;
+            last_scalar_was_han_ = false;
+            last_scalar_was_alphanumeric_ = alphanumeric;
         }
         return true;
     }
@@ -475,6 +511,8 @@ private:
                         pending_space_ = false;
                         line_has_content_ = false;
                         han_line_has_content_ = false;
+                        last_scalar_was_han_ = false;
+                        last_scalar_was_alphanumeric_ = false;
                         if (!append_byte(kHardBreak)) return false;
                     }
                 }
@@ -489,11 +527,15 @@ private:
                         pending_space_ = false;
                         line_has_content_ = false;
                         han_line_has_content_ = false;
+                        last_scalar_was_han_ = false;
+                        last_scalar_was_alphanumeric_ = false;
                         if (!append_byte(kHardBreak)) return false;
                     } else {
                         if (!flush_pending_question_break(false)) return false;
                         if (!flush_pending_hyphen_break(true) || !emit_pending_space() ||
                             !append_byte(kSoftBreak)) return false;
+                        last_scalar_was_han_ = false;
+                        last_scalar_was_alphanumeric_ = false;
                     }
                     --stack_size;
                     continue;
@@ -515,6 +557,8 @@ private:
                     pending_space_ = false;
                     line_has_content_ = false;
                     han_line_has_content_ = false;
+                    last_scalar_was_han_ = false;
+                    last_scalar_was_alphanumeric_ = false;
                     if (!append_byte(kHardBreak)) return false;
                 }
                 --stack_size;
@@ -620,6 +664,10 @@ private:
     bool needs_measurement_ = false;
     bool han_line_has_content_ = false;
     bool saw_segment_break_ = false;
+    bool mixed_ascii_safe_ = true;
+    bool mixed_han_safe_ = true;
+    bool last_scalar_was_han_ = false;
+    bool last_scalar_was_alphanumeric_ = false;
     SourceMode source_mode_ = SourceMode::None;
     IntrinsicSourceStatus status_ = IntrinsicSourceStatus::Unsupported;
 };
