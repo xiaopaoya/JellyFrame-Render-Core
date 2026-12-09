@@ -43,12 +43,16 @@ struct FontAsset {
     FontResource font;
 };
 
-FontAsset make_font() {
+FontAsset make_font(bool include_digits = false) {
     std::vector<std::pair<unsigned, unsigned>> glyphs = {
         {32, 250}, {33, 300}, {45, 300}, {47, 300}, {63, 400},
         {65, 500}, {66, 600}, {67, 400}, {68, 300}, {0x4e2d, 1000}, {0x6587, 1000},
         {97, 700}, {98, 800}, {0xa0, 250}
     };
+    if (include_digits) {
+        for (unsigned codepoint = '0'; codepoint <= '9'; ++codepoint)
+            glyphs.emplace_back(codepoint, 500);
+    }
     for (const auto range : {std::pair<unsigned, unsigned>{33, 47}, {58, 64},
                              {91, 96}, {123, 126}}) {
         for (unsigned codepoint = range.first; codepoint <= range.second; ++codepoint) {
@@ -979,8 +983,86 @@ void han_runs_and_refusals(const TextSystem& text_system) {
     }
     {
         Fixture fixture;
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "AB\xE4\xB8\xAD\xE6\x96\x87" "CD");
+        const auto result = query(fixture, text_system);
+        check(result.status == IntrinsicSourceStatus::Complete,
+              "ASCII/Han mixed source should be admitted");
+        check(result.min_content_border_box_units == 17600 &&
+              result.max_content_border_box_units == 60800,
+              "ASCII/Han mixed source has incorrect intrinsic widths");
+    }
+    {
+        Fixture fixture;
+        auto [span, span_node] = fixture.append_element(
+            fixture.root_box, fixture.root_node, "span", Display::Inline);
+        fixture.append_text(fixture.root_box, fixture.root_node, "AB");
+        fixture.append_text(span, span_node, "\xE4\xB8\xAD");
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "\xE6\x96\x87" "CD");
+        const auto result = query(fixture, text_system);
+        check(result.status == IntrinsicSourceStatus::Complete,
+              "ASCII/Han source split across inline owners should be admitted");
+        check(result.min_content_border_box_units == 17600 &&
+              result.max_content_border_box_units == 60800,
+              "inline owner boundaries changed mixed-script intrinsic widths");
+    }
+    {
+        FontAsset numeric_asset = make_font(true);
+        TextFontFace numeric_face;
+        const TextSystem numeric_system = bind_font(numeric_asset, numeric_face);
+        Fixture fixture;
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "\xE4\xB8\xAD" "ABC" "\xE6\x96\x87" "12");
+        const auto result = query(fixture, numeric_system);
+        check(result.status == IntrinsicSourceStatus::Complete,
+              "Han-separated ASCII runs should be admitted");
+        check(result.min_content_border_box_units == 24000,
+              "Han-separated ASCII runs have incorrect min-content width");
+        check(result.max_content_border_box_units == 72000,
+              "Han-separated ASCII runs have incorrect max-content width");
+    }
+    {
+        FontAsset numeric_asset = make_font(true);
+        TextFontFace numeric_face;
+        const TextSystem numeric_system = bind_font(numeric_asset, numeric_face);
+        Fixture fixture;
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "\xE4\xB8\xAD" "A12" "\xE6\x96\x87");
+        const auto result = query(fixture, numeric_system);
+        check(result.status == IntrinsicSourceStatus::Complete &&
+              result.min_content_border_box_units == 24000 &&
+              result.max_content_border_box_units == 56000,
+              "ASCII letters and digits must remain an unbreakable run between ideographs");
+    }
+    {
+        Fixture fixture;
+        fixture.root_box.style.overflow_wrap_anywhere = true;
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "AB\xE4\xB8\xAD" "CD");
+        expect_widths(fixture, text_system, 16000, 44800);
+    }
+    {
+        Fixture fixture;
+        fixture.append_text(fixture.root_box, fixture.root_node,
+                            "AB\xE4\xB8\xAD\xE6\x96\x87" "CD");
+        IntrinsicSourceQueryLimits limits;
+        limits.max_measurements = 3;
+        const auto result = query(fixture, text_system, limits);
+        check(result.status == IntrinsicSourceStatus::ResourceLimit &&
+              result.min_content_border_box_units == -1 &&
+              result.max_content_border_box_units == -1,
+              "mixed-script measurement exhaustion must not publish partial dimensions");
+    }
+    {
+        Fixture fixture;
         fixture.append_text(fixture.root_box, fixture.root_node, "\xE4\xB8\xAD \xE6\x96\x87");
         expect_widths(fixture, text_system, 16000, 36000);
+    }
+    {
+        Fixture fixture;
+        fixture.append_text(fixture.root_box, fixture.root_node, "\xE4\xB8\xAD A");
+        expect_widths(fixture, text_system, 16000, 28000);
     }
     {
         Fixture fixture;
@@ -990,12 +1072,19 @@ void han_runs_and_refusals(const TextSystem& text_system) {
         expect_widths(fixture, text_system, 16000, 16000);
     }
     for (const std::string text : {
-             std::string("A\xE4\xB8\xAD"), std::string("\xE4\xB8\xAD A"),
+             std::string("A-\xE4\xB8\xAD"), std::string("A\xE4\xB8\xAD\xE3\x80\x82" "B"),
              std::string("\xE4\xB8\xAD\xE3\x80\x82"),
-             std::string("\xE4\xB8\xAD\xCC\x81"), std::string("\xF0\x9F\x98\x80")}) {
+             std::string("\xE4\xB8\xAD\xCC\x81"), std::string("\xF0\x9F\x98\x80"),
+             std::string("A\xEF\xA4\x80"), std::string("A\xEF\xBC\xA1"),
+             std::string("\xEF\xA4\x80" "A"),
+             std::string("\xE4\xB8\xAD\xE3\x81\x8B"),
+             std::string("A\xEA\xB0\x80"), std::string("A\xC2\xA0\xE4\xB8\xAD")}) {
         Fixture fixture;
         fixture.append_text(fixture.root_box, fixture.root_node, text);
-        check(query(fixture, text_system).status == IntrinsicSourceStatus::Unsupported,
+        const auto result = query(fixture, text_system);
+        check(result.status == IntrinsicSourceStatus::Unsupported &&
+              result.min_content_border_box_units == -1 &&
+              result.max_content_border_box_units == -1,
               "mixed scripts, punctuation, combining marks and emoji must refuse");
     }
     for (const std::string text : {std::string("A\vB"),
@@ -1027,8 +1116,7 @@ void han_runs_and_refusals(const TextSystem& text_system) {
             fixture.root_box, fixture.root_node, "span", Display::Inline);
         fixture.append_text(fixture.root_box, fixture.root_node, "\xE4\xB8\xAD");
         fixture.append_text(span, span_node, "A");
-        check(query(fixture, text_system).status == IntrinsicSourceStatus::Unsupported,
-              "mixed script refusal must persist across inline partitions");
+        expect_widths(fixture, text_system, 16000, 24000);
     }
 }
 
@@ -1259,6 +1347,18 @@ void flex_auto_min_consumer(const TextSystem& system) {
     check(item != nullptr && item->rect.width == 18,
           "row Flex auto minimum must consume source min-content width instead of shrinking to its basis");
 
+    auto mixed_dom = HtmlParser{}.parse(
+        "<div id='p'><div id='a'>AB\xE4\xB8\xAD</div></div>");
+    auto mixed_tree = LayoutEngine(styles, options).layout(*mixed_dom, 100, 40);
+    const auto* mixed_item = find(*mixed_tree, "a");
+    const auto mixed_minimum = mixed_item == nullptr ? IntrinsicSourceWidthResult{}
+        : query_intrinsic_source_width(*mixed_item, system,
+            {IntrinsicPercentageBasisKind::CyclicSameAxis, -1});
+    check(mixed_item != nullptr && mixed_item->rect.width == 18 &&
+          mixed_minimum.status == IntrinsicSourceStatus::Complete &&
+          mixed_minimum.min_content_border_box_units == 17600,
+          "mixed ASCII/Han min-content must reach the Flex automatic minimum consumer");
+
     auto redistribution_dom = HtmlParser{}.parse(
         "<div id='p'><div id='text'>AB CD</div><div id='unbreakable'>ABCDABCDABCD</div></div>");
     StyleResolver redistribution_styles(CssParser{}.parse(
@@ -1294,7 +1394,8 @@ void flex_auto_min_consumer(const TextSystem& system) {
           boundary_a->rect.width == 50 && boundary_b->rect.width == 50,
           "shrink allocations exactly at minimum boundaries conserve the container width");
 
-    auto refused_dom = HtmlParser{}.parse("<div id='p'><div id='a'>A\xE4\xB8\xAD</div></div>");
+    auto refused_dom = HtmlParser{}.parse(
+        "<div id='p'><div id='a'>A\xE4\xB8\xAD\xE3\x80\x82" "B</div></div>");
     StyleResolver refused_styles(CssParser{}.parse(
         "*{margin:0;padding:0;border:0}#p{display:flex;width:5px;align-items:flex-start}"
         "#a{display:block;flex:0 1 0px;font-size:16px}"));
